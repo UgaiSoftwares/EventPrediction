@@ -19,6 +19,14 @@ fun main(args: Array<String>) {
                 }
             }
 
+            "convert" -> {
+                require(args.size == 3) { "Usage: convert INPUT.ttl OUTPUT.tsv" }
+                val graph = convertGraph(Path.of(args[1]))
+                require(graph.nodes.isNotEmpty()) { "No events found in ${args[1]}" }
+                writeGraph(Path.of(args[2]), graph)
+                println("${graph.nodes.size} nodes, ${graph.edges.size} edges")
+            }
+
             else -> {
                 error(SPLIT_USAGE)
             }

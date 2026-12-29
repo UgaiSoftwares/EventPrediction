@@ -158,3 +158,38 @@ CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
 ```sh
 build/install/EventPrediction/bin/EventPrediction train corpus/train.tsv checkpoint sweep.properties 3,5,8
 ```
+
+### Walk の最大深さとエポック数の追加探索
+
+埋め込み幅 64・3 層・学習率 0.001 に固定し、最大深さ 2、3、4、6 辺とエポック数 3、5、8、12 を組み合わせた。各深さで同じ 75 件をマスクし、モデルの入力長上限は 32 トークンのままにした。各 Walk は上限に収まるよう対象位置の前後で切り詰める。以下は seed 42 での検証 Hits@1。
+
+| 最大深さ | 3 epoch | 5 epoch | 8 epoch | 12 epoch |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 0.387 | 0.413 | 0.493 | 0.507 |
+| 3 | 0.387 | 0.453 | 0.480 | 0.480 |
+| 4 | 0.373 | 0.480 | 0.467 | 0.520 |
+| 6 | 0.400 | 0.507 | 0.493 | 0.520 |
+
+| 最大深さ | epoch | seed 42 | 43 | 44 | 検証平均 Hits@1 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 12 | 0.520 | 0.467 | 0.507 | 0.498 |
+| 6 | 12 | 0.520 | 0.400 | 0.400 | 0.440 |
+
+検証 3 回の平均で深さ 4 辺・12 epoch を選んだ。比較対象の深さ 4 辺・8 epoch は 0.489。深さ 4 辺で生成した元の学習・評価コーパスを再使用する。
+
+```sh
+CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
+  PYTORCH_VERSION=2.5.1 PYTORCH_FLAVOR=cu124 \
+  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-depth-epoch-results config/bert-gpu-depth-epoch.properties
+```
+
+元の評価 20 グラフ（83 対象）での最終結果。各 seed を専用の JVM で実行したため、各回の学習時間には CUDA 初期化とモデル保存を含む。
+
+| seed | Hits@1 | 学習（秒） | 推論・評価込み（秒） |
+| ---: | ---: | ---: | ---: |
+| 42 | 0.434 | 106.64 | 106.85 |
+| 43 | 0.446 | 105.82 | 106.03 |
+| 44 | 0.361 | 103.49 | 103.70 |
+| 45 | 0.434 | 105.65 | 105.85 |
+| 46 | 0.373 | 105.98 | 106.19 |
+| 平均 | 0.410 | 105.52 | 105.72 |

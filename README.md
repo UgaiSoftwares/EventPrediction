@@ -38,3 +38,11 @@ build/install/EventPrediction/bin/EventPrediction fill checkpoint 'ACTION:walk' 
 ```
 
 DJL の BERT エンコーダーと PyTorch CPU エンジンを使用する。初回に対応するネイティブライブラリを DJL が取得する場合がある。語彙は学習 Walk の入力と正解のみから構築する。任意の Java properties ファイルを第 4 引数に指定すると、`length`、`width`、`heads`、`layers`、`batch`、`epochs`、`learningRate`、`seed` を変更できる。設定、語彙、学習ログとモデルをチェックポイントディレクトリに保存する。
+
+## 3 Walk による予測（#5）
+
+```sh
+build/install/EventPrediction/bin/EventPrediction predict checkpoint corpus predictions.tsv
+```
+
+欠損ノードを含む先頭の異なる Walk を最大 3 本選び、対象の最初の位置を保持して各 Walk を切り詰め、区切りトークン付きで連結する。各 Walk は対象の最初の位置から同じ種別の候補に 1 票を投じる。同票は先頭の票を優先する。Walk が 1〜2 本しかない場合はその票を用い、0 本の場合は予測不能とする。`targets.tsv` はグラフ ID・ノード ID・種別のみを含み、予測コマンドは `truth.tsv` を読み込まない。

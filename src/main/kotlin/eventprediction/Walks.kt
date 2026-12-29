@@ -61,43 +61,49 @@ internal fun prepareCorpus(
     require(rows.isNotEmpty() && rows.all { it.size == 7 && it[3] in setOf("train", "evaluation") })
     Files.newBufferedWriter(output.resolve("train.tsv")).use { train ->
         Files.newBufferedWriter(output.resolve("evaluation.tsv")).use { evaluation ->
-            Files.newBufferedWriter(output.resolve("truth.tsv")).use { truth ->
-                for (row in rows) {
-                    val (id, _, _, split, path) = row
-                    val file = root.resolve(path)
-                    require(sha256(file) == row[5]) { "Checksum mismatch: $file" }
-                    val graph = convertGraph(file)
-                    val graphSeed = seed xor id.hashCode().toLong()
-                    val random = Random(graphSeed)
-                    val candidates = graph.nodes.filter { it.kind != NodeKind.CONTEXT }
-                    if (split == "train") {
-                        for (walk in walks(graph, graphSeed, depth, count)) {
-                            val eligible = walk.tokens.indices.filter { isTarget(walk.tokens[it]) }
-                            if (eligible.isEmpty()) continue
-                            repeat(5) {
-                                val positions = eligible.shuffled(random).take(maskCount(eligible.size)).toSet()
-                                val labels = positions.sorted().joinToString(",") { "$it:${encode(walk.tokens[it])}" }
-                                train
-                                    .appendLine(
-                                        walk.tokens
-                                            .mapIndexed {
-                                                i,
-                                                token,
-                                                ->
-                                                encode(if (i in positions) MASK else token)
-                                            }.joinToString(",") +
-                                            "\t" +
-                                            labels,
-                                    )
+            Files.newBufferedWriter(output.resolve("targets.tsv")).use { targets ->
+                Files.newBufferedWriter(output.resolve("truth.tsv")).use { truth ->
+                    for (row in rows) {
+                        val (id, _, _, split, path) = row
+                        val file = root.resolve(path)
+                        require(sha256(file) == row[5]) { "Checksum mismatch: $file" }
+                        val graph = convertGraph(file)
+                        val graphSeed = seed xor id.hashCode().toLong()
+                        val random = Random(graphSeed)
+                        val candidates = graph.nodes.filter { it.kind != NodeKind.CONTEXT }
+                        if (split == "train") {
+                            for (walk in walks(graph, graphSeed, depth, count)) {
+                                val eligible = walk.tokens.indices.filter { isTarget(walk.tokens[it]) }
+                                if (eligible.isEmpty()) continue
+                                repeat(5) {
+                                    val positions = eligible.shuffled(random).take(maskCount(eligible.size)).toSet()
+                                    val labels = positions.sorted().joinToString(",") { "$it:${encode(walk.tokens[it])}" }
+                                    train
+                                        .appendLine(
+                                            walk.tokens
+                                                .mapIndexed {
+                                                    i,
+                                                    token,
+                                                    ->
+                                                    encode(if (i in positions) MASK else token)
+                                                }.joinToString(",") +
+                                                "\t" +
+                                                labels,
+                                        )
+                                }
                             }
-                        }
-                    } else {
-                        val hidden = candidates.shuffled(random).take(maskCount(candidates.size)).associateBy { it.id }
-                        for (target in hidden.values) truth.appendLine("$id\t${target.id}\t${target.kind}\t${encode(target.token())}")
-                        val masked = graph.copy(nodes = graph.nodes.map { if (it.id in hidden) it.copy(label = MASK, source = "") else it })
-                        for (walk in walks(masked, graphSeed, depth, count)) {
-                            val tokens = walk.tokens.mapIndexed { i, token -> encode(if (walk.ids[i] in hidden) MASK else token) }
-                            evaluation.appendLine("$id\t${walk.ids.joinToString(",")}\t${tokens.joinToString(",")}")
+                        } else {
+                            val hidden = candidates.shuffled(random).take(maskCount(candidates.size)).associateBy { it.id }
+                            for (target in hidden.values) {
+                                targets.appendLine("$id\t${target.id}\t${target.kind}")
+                                truth.appendLine("$id\t${target.id}\t${target.kind}\t${encode(target.token())}")
+                            }
+                            val masked =
+                                graph.copy(nodes = graph.nodes.map { if (it.id in hidden) it.copy(label = MASK, source = "") else it })
+                            for (walk in walks(masked, graphSeed, depth, count)) {
+                                val tokens = walk.tokens.mapIndexed { i, token -> encode(if (walk.ids[i] in hidden) MASK else token) }
+                                evaluation.appendLine("$id\t${walk.ids.joinToString(",")}\t${tokens.joinToString(",")}")
+                            }
                         }
                     }
                 }

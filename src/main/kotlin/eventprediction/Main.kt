@@ -55,6 +55,11 @@ fun main(args: Array<String>) {
                 }
             }
 
+            "predict" -> {
+                require(args.size == 4) { "Usage: predict CHECKPOINT_DIR CORPUS_DIR PREDICTIONS.tsv" }
+                predictBert(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]))
+            }
+
             else -> {
                 error(SPLIT_USAGE)
             }

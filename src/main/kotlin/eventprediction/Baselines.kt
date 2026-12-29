@@ -158,17 +158,19 @@ private fun wordEmbeddings(
     size: Int,
     cbow: Boolean,
     random: Random,
+    settings: CbowSettings,
 ): Array<FloatArray> {
-    val input = vectors(size, random)
-    val output = Array(size) { FloatArray(DIMENSION) }
+    val dimension = settings.dimension
+    val input = vectors(size, random, dimension)
+    val output = Array(size) { FloatArray(dimension) }
 
     fun update(
         context: List<Int>,
         target: Int,
     ) {
-        val mean = FloatArray(DIMENSION)
+        val mean = FloatArray(dimension)
         for (id in context) for (d in mean.indices) mean[d] += input[id][d] / context.size
-        val delta = FloatArray(DIMENSION)
+        val delta = FloatArray(dimension)
         repeat(4) { step ->
             val candidate = if (step == 0) target else random.nextInt(size)
             if (step > 0 && candidate == target) return@repeat
@@ -184,7 +186,10 @@ private fun wordEmbeddings(
     repeat(3) {
         for (walk in walks.shuffled(random)) {
             for (i in walk.indices) {
-                val context = ((i - 2).coerceAtLeast(0)..(i + 2).coerceAtMost(walk.lastIndex)).filter { it != i }.map { walk[it] }
+                val context =
+                    ((i - settings.window).coerceAtLeast(0)..(i + settings.window.coerceAtMost(walk.lastIndex - i)))
+                        .filter { it != i }
+                        .map { walk[it] }
                 if (context.isEmpty()) continue
                 if (cbow) update(context, walk[i]) else context.forEach { update(listOf(walk[i]), it) }
             }
@@ -193,7 +198,7 @@ private fun wordEmbeddings(
     return input
         .map { vector ->
             val norm = sqrt(dot(vector, vector)).coerceAtLeast(1e-8f)
-            FloatArray(DIMENSION) { vector[it] / norm }
+            FloatArray(dimension) { vector[it] / norm }
         }.toTypedArray()
 }
 
@@ -202,7 +207,9 @@ private fun densePredictions(
     embeddings: Array<FloatArray>,
     queries: List<LinkQuery>,
     seed: Long,
+    settings: CbowSettings,
 ): Map<LinkQuery, FloatArray> {
+    val dimension = settings.dimension
     val predictions = mutableMapOf<LinkQuery, FloatArray>()
     val device = computeDevice()
     for (missingHead in listOf(true, false)) {
@@ -212,11 +219,11 @@ private fun densePredictions(
             .getEngine("PyTorch")
             .setRandomSeed(seed.toInt())
         val modelBlock = SequentialBlock()
-        repeat(31) {
-            modelBlock.add(Linear.builder().setUnits(64).build())
+        repeat(settings.predictorLayers - 1) {
+            modelBlock.add(Linear.builder().setUnits(settings.predictorWidth.toLong()).build())
             modelBlock.add(Activation::gelu)
         }
-        modelBlock.add(Linear.builder().setUnits(DIMENSION.toLong()).build())
+        modelBlock.add(Linear.builder().setUnits(dimension.toLong()).build())
         val loss = Loss.l2Loss()
         val config =
             DefaultTrainingConfig(loss)
@@ -226,24 +233,24 @@ private fun densePredictions(
             model.block = modelBlock
             model.newTrainer(config).use { trainer ->
                 val random = Random(seed)
-                trainer.initialize(Shape(64, 2L * DIMENSION))
+                trainer.initialize(Shape(64, 2L * dimension))
                 repeat(12) {
                     for (batch in links.shuffled(random).chunked(64)) {
                         trainer.manager.newSubManager().use { manager ->
-                            val input = FloatArray(batch.size * 2 * DIMENSION)
-                            val labels = FloatArray(batch.size * DIMENSION)
+                            val input = FloatArray(batch.size * 2 * dimension)
+                            val labels = FloatArray(batch.size * dimension)
                             batch.forEachIndexed { i, link ->
-                                embeddings[if (missingHead) link.tail else link.head].copyInto(input, i * 2 * DIMENSION)
-                                embeddings[link.relation].copyInto(input, (i * 2 + 1) * DIMENSION)
-                                embeddings[if (missingHead) link.head else link.tail].copyInto(labels, i * DIMENSION)
+                                embeddings[if (missingHead) link.tail else link.head].copyInto(input, i * 2 * dimension)
+                                embeddings[link.relation].copyInto(input, (i * 2 + 1) * dimension)
+                                embeddings[if (missingHead) link.head else link.tail].copyInto(labels, i * dimension)
                             }
                             trainer.newGradientCollector().use { gradients ->
-                                val result = trainer.forward(NDList(manager.create(input, Shape(batch.size.toLong(), 2L * DIMENSION))))
+                                val result = trainer.forward(NDList(manager.create(input, Shape(batch.size.toLong(), 2L * dimension))))
                                 gradients
                                     .backward(
                                         loss
                                             .evaluate(
-                                                NDList(manager.create(labels, Shape(batch.size.toLong(), DIMENSION.toLong()))),
+                                                NDList(manager.create(labels, Shape(batch.size.toLong(), dimension.toLong()))),
                                                 result,
                                             ),
                                     )
@@ -255,7 +262,7 @@ private fun densePredictions(
                 for (query in selected) {
                     trainer.manager.newSubManager().use { manager ->
                         val input = embeddings[query.neighbor] + embeddings[query.relation]
-                        predictions[query] = trainer.evaluate(NDList(manager.create(input, Shape(1, 2L * DIMENSION)))).head().toFloatArray()
+                        predictions[query] = trainer.evaluate(NDList(manager.create(input, Shape(1, 2L * dimension)))).head().toFloatArray()
                     }
                 }
             }
@@ -289,10 +296,13 @@ internal fun runBaselines(
     runs: Int,
     settings: EmbeddingSettings = EmbeddingSettings(),
     embeddingMethod: String? = null,
+    cbowSettings: CbowSettings = CbowSettings(),
 ) {
     require(runs > 0)
-    require(embeddingMethod == null || embeddingMethod in setOf("TransE", "ComplEx"))
-    require(embeddingMethod == "TransE" || settings.dimension % 2 == 0) { "ComplEx dimension must be even (real and imaginary parts)" }
+    require(embeddingMethod == null || embeddingMethod in setOf("TransE", "ComplEx", "CBOW"))
+    require((embeddingMethod != null && embeddingMethod != "ComplEx") || settings.dimension % 2 == 0) {
+        "ComplEx dimension must be even (real and imaginary parts)"
+    }
     Files.createDirectories(output)
     val walkTokens = readTrainingWalks(corpus.resolve("train.tsv"))
     val words = walkTokens.flatten().toSortedSet().toList()
@@ -321,8 +331,8 @@ internal fun runBaselines(
                             val model = trainKnowledgeEmbedding(links, words, method == "ComplEx", random, settings)
                             scorer = { query, candidate -> model.score(query.fill(candidate)) }
                         } else {
-                            val embeddings = wordEmbeddings(encodedWalks, words.size, method == "CBOW", random)
-                            val estimates = densePredictions(links, embeddings, queries.values.filterNotNull(), runSeed)
+                            val embeddings = wordEmbeddings(encodedWalks, words.size, method == "CBOW", random, cbowSettings)
+                            val estimates = densePredictions(links, embeddings, queries.values.filterNotNull(), runSeed, cbowSettings)
                             scorer = { query, candidate -> dot(estimates.getValue(query), embeddings[candidate]) }
                         }
                         Files.newBufferedWriter(path).use { predictions ->

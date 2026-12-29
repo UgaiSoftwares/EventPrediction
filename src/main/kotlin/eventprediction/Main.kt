@@ -92,6 +92,18 @@ fun main(args: Array<String>) {
                 runExperiment(Path.of(args[1]), Path.of(args[2]), settings, args.getOrNull(4)?.toInt() ?: 5)
             }
 
+            "transe" -> {
+                require(args.size in 3..6) { "Usage: transe CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [SEED [RUNS]]]" }
+                val settings = args.getOrNull(3)?.let { TransESettings.read(Path.of(it)) } ?: TransESettings()
+                runBaselines(
+                    Path.of(args[1]),
+                    Path.of(args[2]),
+                    args.getOrNull(4)?.toLong() ?: 42L,
+                    args.getOrNull(5)?.toInt() ?: 5,
+                    settings,
+                )
+            }
+
             "baselines" -> {
                 require(args.size in 3..5) { "Usage: baselines CORPUS_DIR OUTPUT_DIR [SEED [RUNS]]" }
                 runBaselines(Path.of(args[1]), Path.of(args[2]), args.getOrNull(3)?.toLong() ?: 42L, args.getOrNull(4)?.toInt() ?: 5)

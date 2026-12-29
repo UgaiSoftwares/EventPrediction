@@ -47,7 +47,8 @@ private fun readTrainingWalks(path: Path): List<List<String>> =
 private fun vectors(
     size: Int,
     random: Random,
-): Array<FloatArray> = Array(size) { FloatArray(DIMENSION) { random.nextFloat() * 0.2f - 0.1f } }
+    dimension: Int = DIMENSION,
+): Array<FloatArray> = Array(size) { FloatArray(dimension) { random.nextFloat() * 0.2f - 0.1f } }
 
 private fun dot(
     a: FloatArray,
@@ -64,9 +65,10 @@ private class KnowledgeEmbedding(
     size: Int,
     private val complex: Boolean,
     random: Random,
+    private val settings: TransESettings,
 ) {
-    private val entities = vectors(size, random)
-    private val relations = vectors(size, random)
+    private val entities = vectors(size, random, settings.dimension)
+    private val relations = vectors(size, random, settings.dimension)
 
     fun score(link: Link): Float {
         val h = entities[link.head]
@@ -74,7 +76,7 @@ private class KnowledgeEmbedding(
         val t = entities[link.tail]
         var result = 0f
         if (complex) {
-            val half = DIMENSION / 2
+            val half = settings.dimension / 2
             for (i in 0 until half) {
                 val j = i + half
                 result += (h[i] * r[i] - h[j] * r[j]) * t[i] + (h[i] * r[j] + h[j] * r[i]) * t[j]
@@ -96,9 +98,9 @@ private class KnowledgeEmbedding(
         val h = entities[link.head]
         val r = relations[link.relation]
         val t = entities[link.tail]
-        val factor = 0.05f * (label - sigmoid(score(link)))
+        val factor = settings.learningRate * (label - sigmoid(score(link)))
         if (complex) {
-            val half = DIMENSION / 2
+            val half = settings.dimension / 2
             for (i in 0 until half) {
                 val j = i + half
                 val hr = h[i]
@@ -130,18 +132,21 @@ private fun trainKnowledgeEmbedding(
     words: List<String>,
     complex: Boolean,
     random: Random,
+    settings: TransESettings,
 ): KnowledgeEmbedding {
-    val model = KnowledgeEmbedding(words.size, complex, random)
+    val model = KnowledgeEmbedding(words.size, complex, random, settings)
     val observed = links.toHashSet()
     val replacements = words.indices.groupBy { words[it].substringBefore(':') }
-    repeat(30) {
+    repeat(settings.epochs) {
         for (link in links.shuffled(random)) {
             model.update(link, 1f)
-            for (missingHead in listOf(true, false)) {
-                val original = if (missingHead) link.head else link.tail
-                val replacement = replacements.getValue(words[original].substringBefore(':')).random(random)
-                val negative = if (missingHead) link.copy(head = replacement) else link.copy(tail = replacement)
-                if (negative !in observed) model.update(negative, 0f)
+            repeat(settings.negativesPerSide) {
+                val heads = replacements.getValue(words[link.head].substringBefore(':'))
+                val tails = replacements.getValue(words[link.tail].substringBefore(':'))
+                val negativeHead = link.copy(head = heads.random(random))
+                if (negativeHead !in observed) model.update(negativeHead, 0f)
+                val negativeTail = link.copy(tail = tails.random(random))
+                if (negativeTail !in observed) model.update(negativeTail, 0f)
             }
         }
     }
@@ -282,6 +287,7 @@ internal fun runBaselines(
     output: Path,
     seed: Long,
     runs: Int,
+    transE: TransESettings? = null,
 ) {
     require(runs > 0)
     Files.createDirectories(output)
@@ -296,7 +302,7 @@ internal fun runBaselines(
     val walks = readEvaluationWalks(corpus.resolve("evaluation.tsv"))
     val queries = targets.associateWith { findQuery(it, walks[it.graph].orEmpty(), ids) }
     val candidates = NodeKind.entries.associateWith { kind -> words.indices.filter { words[it].startsWith("${kind.name}:") } }
-    val methods = listOf("TransE", "ComplEx", "CBOW", "Skip-gram")
+    val methods = if (transE == null) listOf("TransE", "ComplEx", "CBOW", "Skip-gram") else listOf("TransE")
     val rates = methods.associateWith { mutableListOf<Double>() }
     Files.newBufferedWriter(output.resolve("comparison.tsv")).use { report ->
         report.appendLine("method\tseed\tseconds\t$HITS_HEADER")
@@ -309,7 +315,7 @@ internal fun runBaselines(
                     measureTime {
                         val scorer: (LinkQuery, Int) -> Float
                         if (method == "TransE" || method == "ComplEx") {
-                            val model = trainKnowledgeEmbedding(links, words, method == "ComplEx", random)
+                            val model = trainKnowledgeEmbedding(links, words, method == "ComplEx", random, transE ?: TransESettings())
                             scorer = { query, candidate -> model.score(query.fill(candidate)) }
                         } else {
                             val embeddings = wordEmbeddings(encodedWalks, words.size, method == "CBOW", random)

@@ -55,6 +55,7 @@ internal fun prepareCorpus(
     seed: Long,
     depth: Int,
     count: Int,
+    trainingMask: TrainingMask = TrainingMask(),
 ) {
     Files.createDirectories(output)
     val rows = Files.readAllLines(manifest).drop(1).map { it.split('\t') }
@@ -76,7 +77,7 @@ internal fun prepareCorpus(
                                 val eligible = walk.tokens.indices.filter { isTarget(walk.tokens[it]) }
                                 if (eligible.isEmpty()) continue
                                 repeat(5) {
-                                    val positions = eligible.shuffled(random).take(maskCount(eligible.size)).toSet()
+                                    val positions = trainingMask.positions(walk, eligible, random)
                                     val labels = positions.sorted().joinToString(",") { "$it:${encode(walk.tokens[it])}" }
                                     train
                                         .appendLine(
@@ -110,7 +111,11 @@ internal fun prepareCorpus(
             }
         }
     }
-    Files.writeString(output.resolve("settings.txt"), "seed=$seed\ndepth=$depth\nwalksPerGraph=$count\nmaskFraction=0.2\ntrainingMasks=5\n")
+    Files
+        .writeString(
+            output.resolve("settings.txt"),
+            "seed=$seed\ndepth=$depth\nwalksPerGraph=$count\nmaskFraction=0.2\ntrainingMasks=5\ntrainingMaskFraction=${trainingMask.fraction}\ntrainingMaskStrategy=${trainingMask.strategy.name.lowercase()}\n",
+        )
 }
 
 private fun maskCount(size: Int): Int = if (size == 0) 0 else (size * 0.2).roundToInt().coerceAtLeast(1)

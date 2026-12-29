@@ -28,7 +28,9 @@ fun main(args: Array<String>) {
             }
 
             "prepare" -> {
-                require(args.size in 4..7) { "Usage: prepare DATASET_ROOT SPLIT.tsv OUTPUT_DIR [SEED [DEPTH [WALKS]]]" }
+                require(args.size in 4..9) {
+                    "Usage: prepare DATASET_ROOT SPLIT.tsv OUTPUT_DIR [SEED [DEPTH [WALKS [MASK_FRACTION [MASK_STRATEGY]]]]]"
+                }
                 prepareCorpus(
                     Path.of(args[1]),
                     Path.of(args[2]),
@@ -36,6 +38,10 @@ fun main(args: Array<String>) {
                     args.getOrNull(4)?.toLong() ?: 42L,
                     args.getOrNull(5)?.toInt() ?: 4,
                     args.getOrNull(6)?.toInt() ?: 100,
+                    TrainingMask(
+                        args.getOrNull(7)?.toDouble() ?: 0.2,
+                        args.getOrNull(8)?.let { MaskStrategy.valueOf(it.uppercase()) } ?: MaskStrategy.POSITION,
+                    ),
                 )
             }
 

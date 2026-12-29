@@ -232,3 +232,17 @@ CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
 | 128・4 | 0.494 | 0.434 | 0.398 | 0.494 | 0.458 | 0.455 |
 
 幅 128・4 層の学習時間は RTX 6000 Ada 1 枚で平均 93.81 秒。各回の CUDA 初期化とモデル保存を含む。既存設定に対する平均 Hits@1 の差は +0.046。
+
+### 学習時のマスク方法
+
+`prepare` の最後の引数に、学習用のマスク率と選び方を指定できる。
+
+```sh
+build/install/EventPrediction/bin/EventPrediction prepare /path/to/KGRC-RDF split.tsv corpus-balanced 42 4 100 0.35 balanced
+```
+
+- `position` は Walk 内の対象位置を一様に選ぶ。既定設定は `position`、マスク率 0.20。
+- `node` は Walk 内の対象ノード ID を一様に選び、その ID の出現をすべて隠す。マスク率はユニークな対象ノード数に適用する。
+- `balanced` は行動と対象物を交互に選ぶ。先に選ぶ種別を乱数で決め、片方の種別が尽きたら残りから選ぶ。
+
+どの方法も Walk ごとに 5 通りを生成する。評価側は従来どおり対象ノードを約 20% 隠し、学習側の引数は評価側に適用しない。

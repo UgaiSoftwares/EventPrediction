@@ -419,3 +419,28 @@ KGRC4SI-RDF 5.0.0 の RDF 709 ファイルのうち、シナリオ形式の 706 
 ./gradlew installDist
 OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction cbow corpus cbow-results config/cbow-validation-best.properties 42 5
 ```
+
+## 推論時だけ Walk の深さを変更した実験
+
+深さ 4 辺で学習済みの参照 BERT（幅 256・6 層・8 epoch）を固定した。推論用 Walk を深さ 2・4・6 辺で生成し直し、同じ評価グラフと欠損位置、最大 5 Walk の個別推論と確率平均で比較した。検証・最終評価とも、深さを変えたコーパスの対象一覧と正解が元のコーパスとバイト単位で一致することを確認した。モデルの再学習は行っていない。
+
+| 推論深さ | 検証 seed 42 | 43 | 44 | 平均 Hits@1 |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 0.547 | 0.573 | 0.573 | 0.564 |
+| 4 | 0.547 | 0.547 | 0.573 | 0.556 |
+| 6 | 0.507 | 0.560 | 0.560 | 0.542 |
+
+検証で最良の変更案（深さ 2 辺）を、元の評価 20 グラフの 83 対象で既定の深さ 4 辺と比較した。
+
+| 推論深さ | 全体 Hits@1 | 行動 Hits@1 | 対象物 Hits@1 | 全体の正解数 |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 0.641 | 0.725 | 0.563 | 266/415 |
+| 2 | 0.528 | 0.590 | 0.470 | 219/415 |
+
+推論用のコーパスを既存のコーパスと別のディレクトリに生成して再実行する例。
+
+```sh
+build/install/EventPrediction/bin/EventPrediction prepare /path/to/KGRC-RDF split.tsv inference-depth-2 42 2 100
+build/install/EventPrediction/bin/EventPrediction predict checkpoint inference-depth-2 predictions-depth-2.tsv
+build/install/EventPrediction/bin/EventPrediction evaluate inference-depth-2/truth.tsv predictions-depth-2.tsv checkpoint/vocabulary.txt
+```

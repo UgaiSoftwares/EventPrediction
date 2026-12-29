@@ -444,3 +444,29 @@ build/install/EventPrediction/bin/EventPrediction prepare /path/to/KGRC-RDF spli
 build/install/EventPrediction/bin/EventPrediction predict checkpoint inference-depth-2 predictions-depth-2.tsv
 build/install/EventPrediction/bin/EventPrediction evaluate inference-depth-2/truth.tsv predictions-depth-2.tsv checkpoint/vocabulary.txt
 ```
+
+## Skip-gram の構成探索
+
+CBOW と同じ検証分割・54 構成を用いて、埋め込み次元 50・100・200、片側の文脈窓 1・2・4、全結合層数 2・4・32、隠れ幅 64・128 を比較した。CPU 上で seed 42 の上位 4 件と既定設定を seed 43・44 でも同じ 75 対象で評価した。同点は予測器の概算重み数が少ない方を優先した。
+
+| 次元 | 文脈窓 | 層数 | 隠れ幅 | 42 | 43 | 44 | 検証 Hits@1 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 4 | 2 | 64 | 0.320 | 0.293 | 0.280 | 0.298 |
+| 200 | 4 | 4 | 128 | 0.307 | 0.307 | 0.267 | 0.293 |
+| 100 | 4 | 4 | 128 | 0.307 | 0.280 | 0.280 | 0.289 |
+| 200 | 2 | 2 | 128 | 0.307 | 0.200 | 0.187 | 0.231 |
+| 200 | 2 | 32 | 64 | 0.253 | 0.000 | 0.213 | 0.156 |
+
+検証 1 位は埋め込み 200 次元・文脈窓は左右 4 トークン・全結合 2 層（隠れ層と出力層）・隠れ幅 64。元の学習 100 グラフ・評価 20 グラフ（83 対象）で既定設定と比較した。
+
+| 設定 | 42 | 43 | 44 | 45 | 46 | 最終評価 Hits@1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 既定 | 0.000 | 0.181 | 0.000 | 0.024 | 0.000 | 0.041 |
+| 検証 1 位 | 0.181 | 0.157 | 0.205 | 0.181 | 0.181 | 0.181 |
+
+既定設定は維持し、検証 1 位を指定して単独実行できる。
+
+```sh
+./gradlew installDist
+OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction skip-gram corpus skip-gram-results config/skip-gram-validation-best.properties 42 5
+```

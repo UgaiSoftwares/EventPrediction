@@ -4,7 +4,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
 
-internal data class CbowSettings(
+internal data class WalkEmbeddingSettings(
     val dimension: Int = 200,
     val window: Int = 2,
     val predictorLayers: Int = 32,
@@ -12,15 +12,15 @@ internal data class CbowSettings(
 ) {
     init {
         require(dimension in 1..Int.MAX_VALUE / 2 && window > 0 && predictorLayers > 0 && predictorWidth > 0) {
-            "CBOW dimension, window, predictorLayers, and predictorWidth must be positive and supported"
+            "dimension, window, predictorLayers, and predictorWidth must be positive and supported"
         }
     }
 
     companion object {
-        fun read(path: Path): CbowSettings {
+        fun read(path: Path): WalkEmbeddingSettings {
             val values = Properties().apply { Files.newBufferedReader(path).use { load(it) } }
-            val defaults = CbowSettings()
-            return CbowSettings(
+            val defaults = WalkEmbeddingSettings()
+            return WalkEmbeddingSettings(
                 dimension = values.getProperty("dimension")?.toInt() ?: defaults.dimension,
                 window = values.getProperty("window")?.toInt() ?: defaults.window,
                 predictorLayers = values.getProperty("predictorLayers")?.toInt() ?: defaults.predictorLayers,

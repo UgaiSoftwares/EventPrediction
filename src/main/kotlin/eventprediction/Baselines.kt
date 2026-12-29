@@ -158,7 +158,7 @@ private fun wordEmbeddings(
     size: Int,
     cbow: Boolean,
     random: Random,
-    settings: CbowSettings,
+    settings: WalkEmbeddingSettings,
 ): Array<FloatArray> {
     val dimension = settings.dimension
     val input = vectors(size, random, dimension)
@@ -207,7 +207,7 @@ private fun densePredictions(
     embeddings: Array<FloatArray>,
     queries: List<LinkQuery>,
     seed: Long,
-    settings: CbowSettings,
+    settings: WalkEmbeddingSettings,
 ): Map<LinkQuery, FloatArray> {
     val dimension = settings.dimension
     val predictions = mutableMapOf<LinkQuery, FloatArray>()
@@ -296,10 +296,10 @@ internal fun runBaselines(
     runs: Int,
     settings: EmbeddingSettings = EmbeddingSettings(),
     embeddingMethod: String? = null,
-    cbowSettings: CbowSettings = CbowSettings(),
+    walkEmbeddingSettings: WalkEmbeddingSettings = WalkEmbeddingSettings(),
 ) {
     require(runs > 0)
-    require(embeddingMethod == null || embeddingMethod in setOf("TransE", "ComplEx", "CBOW"))
+    require(embeddingMethod == null || embeddingMethod in setOf("TransE", "ComplEx", "CBOW", "Skip-gram"))
     require((embeddingMethod != null && embeddingMethod != "ComplEx") || settings.dimension % 2 == 0) {
         "ComplEx dimension must be even (real and imaginary parts)"
     }
@@ -331,8 +331,9 @@ internal fun runBaselines(
                             val model = trainKnowledgeEmbedding(links, words, method == "ComplEx", random, settings)
                             scorer = { query, candidate -> model.score(query.fill(candidate)) }
                         } else {
-                            val embeddings = wordEmbeddings(encodedWalks, words.size, method == "CBOW", random, cbowSettings)
-                            val estimates = densePredictions(links, embeddings, queries.values.filterNotNull(), runSeed, cbowSettings)
+                            val embeddings = wordEmbeddings(encodedWalks, words.size, method == "CBOW", random, walkEmbeddingSettings)
+                            val estimates =
+                                densePredictions(links, embeddings, queries.values.filterNotNull(), runSeed, walkEmbeddingSettings)
                             scorer = { query, candidate -> dot(estimates.getValue(query), embeddings[candidate]) }
                         }
                         Files.newBufferedWriter(path).use { predictions ->

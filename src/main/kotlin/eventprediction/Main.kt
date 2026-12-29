@@ -113,16 +113,17 @@ fun main(args: Array<String>) {
                 )
             }
 
-            "cbow" -> {
-                require(args.size in 3..6) { "Usage: cbow CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [SEED [RUNS]]]" }
-                val settings = args.getOrNull(3)?.let { CbowSettings.read(Path.of(it)) } ?: CbowSettings()
+            "cbow", "skip-gram" -> {
+                val command = args[0]
+                require(args.size in 3..6) { "Usage: $command CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [SEED [RUNS]]]" }
+                val settings = args.getOrNull(3)?.let { WalkEmbeddingSettings.read(Path.of(it)) } ?: WalkEmbeddingSettings()
                 runBaselines(
                     Path.of(args[1]),
                     Path.of(args[2]),
                     args.getOrNull(4)?.toLong() ?: 42L,
                     args.getOrNull(5)?.toInt() ?: 5,
-                    embeddingMethod = "CBOW",
-                    cbowSettings = settings,
+                    embeddingMethod = if (command == "cbow") "CBOW" else "Skip-gram",
+                    walkEmbeddingSettings = settings,
                 )
             }
 

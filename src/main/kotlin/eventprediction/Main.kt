@@ -27,6 +27,18 @@ fun main(args: Array<String>) {
                 println("${graph.nodes.size} nodes, ${graph.edges.size} edges")
             }
 
+            "prepare" -> {
+                require(args.size in 4..7) { "Usage: prepare DATASET_ROOT SPLIT.tsv OUTPUT_DIR [SEED [DEPTH [WALKS]]]" }
+                prepareCorpus(
+                    Path.of(args[1]),
+                    Path.of(args[2]),
+                    Path.of(args[3]),
+                    args.getOrNull(4)?.toLong() ?: 42L,
+                    args.getOrNull(5)?.toInt() ?: 4,
+                    args.getOrNull(6)?.toInt() ?: 100,
+                )
+            }
+
             else -> {
                 error(SPLIT_USAGE)
             }

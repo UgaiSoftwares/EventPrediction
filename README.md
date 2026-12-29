@@ -21,3 +21,11 @@ build/install/EventPrediction/bin/EventPrediction convert input.ttl graph.tsv
 ```
 
 イベントノードは行動でラベル付けし、時系列の `nextEvent` と対象への辺を保持する。複数行動はソートした複合ラベルにし、行動が欠けているイベントは文脈ノードにする。対象はイベント直前の状態を採用し、直後に別状態へ移ったときはその状態への辺も追加する。状態の対応がない対象は元のオブジェクト ID を使う。TSV のノード行には内部 ID、種別、ラベル、元 RDF の識別子があり、後ろの 2 フィールドは Base64 URL 形式で格納する。
+
+## Walk と学習・評価コーパス（#3）
+
+```sh
+build/install/EventPrediction/bin/EventPrediction prepare /path/to/KGRC-RDF split.tsv corpus 42 4 100
+```
+
+jRDF2Vec 1.2 のトリプル索引を使用し、前後方向の隣接辺から Kotlin の seed 付き乱数で Walk を選ぶ。逆向き述語には `^` を付ける。同じ辺の直後の折り返しを除き、続行できなければ打ち切る。深さは辺数を指定する。マスク数は対象数の 20% を四捨五入し、対象がある場合は最低 1 件。学習時は対象を含む Walk ごとに 5 回抽出し、評価時はグラフ中の欠損対象を決めてから同一 ID の全出現をマスクする。設定と学習、評価入力、正解を別ファイルに保存する。

@@ -56,6 +56,7 @@ internal fun runExperiment(
     output: Path,
     settings: BertSettings,
     runs: Int,
+    mode: PredictionMode = PredictionMode.INDEPENDENT,
 ) {
     require(runs > 0)
     Files.createDirectories(output)
@@ -79,7 +80,7 @@ internal fun runExperiment(
                     measureTime {
                         trainingSeconds =
                             measureTime { trainBert(corpus.resolve("train.tsv"), checkpoint, config) }.inWholeMilliseconds / 1000.0
-                        predictBert(checkpoint, corpus, prediction)
+                        predictBert(checkpoint, corpus, prediction, mode)
                         val vocabulary = Files.readAllLines(checkpoint.resolve("vocabulary.txt")).map(::decode).toSet()
                         metrics = evaluate(corpus.resolve("truth.tsv"), prediction, vocabulary)
                     }

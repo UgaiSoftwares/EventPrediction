@@ -29,4 +29,16 @@ class EvaluationTest {
         assertEquals("a", majorityVote(listOf("b", "a", "a")))
         assertEquals(null, majorityVote(emptyList()))
     }
+
+    @Test
+    fun probabilityAverageUsesConfidenceAndExcludesOtherKinds() {
+        val scores =
+            listOf(
+                floatArrayOf(0.1f, 0f, 1000f),
+                floatArrayOf(0.1f, 0f, 1000f),
+                floatArrayOf(0f, 5f, 1000f),
+            )
+        assertEquals(1, meanProbabilityPrediction(scores, listOf(0, 1)))
+        assertEquals(null, meanProbabilityPrediction(scores, emptyList()))
+    }
 }

@@ -37,19 +37,21 @@ build/install/EventPrediction/bin/EventPrediction train corpus/train.tsv checkpo
 build/install/EventPrediction/bin/EventPrediction fill checkpoint 'ACTION:walk' 'REL:mainObject' '[MASK]'
 ```
 
-DJL の BERT エンコーダーと PyTorch エンジンを使用する。既定の実行デバイスは CPU。初回に対応するネイティブライブラリを DJL が取得する場合がある。語彙は学習 Walk の入力と正解のみから構築する。任意の Java properties ファイルを第 4 引数に指定すると、`length`、`width`、`heads`、`layers`、`batch`、`epochs`、`learningRate`、`seed` を変更できる。設定、語彙、学習ログとモデルをチェックポイントディレクトリに保存する。
+DJL の BERT エンコーダーと PyTorch エンジンを使用する。参照設定は幅 256、6 層、attention head 4、系列長 32、バッチ 64、8 epoch、学習率 0.0005。コーパスは最大深さ 4 辺の Walk と位置単位 20% マスクを既定で使う。既定の実行デバイスは CPU。初回に対応するネイティブライブラリを DJL が取得する場合がある。語彙は学習 Walk の入力と正解のみから構築する。任意の Java properties ファイルを第 4 引数に指定すると、`length`、`width`、`heads`、`layers`、`batch`、`epochs`、`learningRate`、`seed` を変更できる。設定、語彙、学習ログとモデルをチェックポイントディレクトリに保存する。
 
-## 3 Walk による予測（#5）
+## Walk による予測（#5）
 
 ```sh
 build/install/EventPrediction/bin/EventPrediction predict checkpoint corpus predictions.tsv
 ```
 
-欠損ノードを含む先頭の異なる Walk を最大 3 本選び、対象の最初の位置を保持して各 Walk を切り詰め、区切りトークン付きで連結する。各 Walk は対象の最初の位置から同じ種別の候補に 1 票を投じる。同票は先頭の票を優先する。Walk が 1〜2 本しかない場合はその票を用い、0 本の場合は予測不能とする。`targets.tsv` はグラフ ID・ノード ID・種別のみを含み、予測コマンドは `truth.tsv` を読み込まない。
+既定の `independent` は、欠損ノードを含む先頭の異なる Walk を最大 5 本選び、各 Walk を単独で BERT に入力する。対象の最初のマスク位置で、対象と同種の候補だけに softmax を適用し、Walk 間で確率を平均して最上位の候補を返す。5 本未満なら利用できる Walk を使い、0 本なら予測不能とする。
+
+論文の方式で再実行するには `predict checkpoint corpus predictions.tsv paper` を使う。`paper` は最大 3 Walk を連結し、各 Walk の最上位候補の多数決を取る。同票は先頭の票を優先する。`targets.tsv` はグラフ ID・ノード ID・種別のみを含み、予測コマンドは `truth.tsv` を読み込まない。
 
 ## Hits@1 と再実行（#6）
 
-一つのマニフェストから `prepare` で生成したコーパスを使い回すと、各試行で同じ学習・評価分割と欠損位置を使える。以下は既定の seed 42〜46 で学習から評価まで実行する。
+一つのマニフェストから `prepare` で生成したコーパスを使い回すと、各試行で同じ学習・評価分割と欠損位置を使える。以下は参照設定と seed 42〜46 で学習から評価まで実行する。論文の推論方式で比較するには、`experiment` の末尾に設定ファイル、実行回数、`paper` を指定する。
 
 ```sh
 OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction experiment corpus experiment-results
@@ -94,7 +96,7 @@ CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
 
 `train_seconds` は学習データの読み込みからモデル保存までの実時間。`end_to_end_seconds` は推論と Hits@1 の評価も含む。
 
-同じ 50,000 件のマスク済み学習 Walk（3 epoch、バッチ 64）を RTX 6000 Ada 1 枚で学習した。
+当時の初期設定（幅 32、2 層、学習率 0.001、3 epoch、バッチ 64）で、同じ 50,000 件のマスク済み学習 Walkを RTX 6000 Ada 1 枚で学習した。
 
 | seed | 学習（秒） | 推論・評価込み（秒） |
 | ---: | ---: | ---: |
@@ -105,7 +107,7 @@ CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
 | 46 | 16.837 | 16.964 |
 | 平均 | 18.013 | 18.160 |
 
-最初の試行は同じ JVM での CUDA 初期化を含む。既定設定の GPU 上での平均 Hits@1 は 0.280（評価対象 83 件）。
+最初の試行は同じ JVM での CUDA 初期化を含む。初期設定の GPU 上での平均 Hits@1 は 0.280（評価対象 83 件）。
 
 ## GPU でのハイパーパラメータ探索
 
@@ -143,7 +145,7 @@ Write_notes
 ```sh
 CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
   PYTORCH_VERSION=2.5.1 PYTORCH_FLAVOR=cu124 \
-  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-tuned-results config/bert-gpu-tuned.properties
+  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-tuned-results config/bert-gpu-tuned.properties 5 paper
 ```
 
 深さ 4 辺での最終評価では、83 対象に対して次の Hits@1 を得た。
@@ -180,7 +182,7 @@ build/install/EventPrediction/bin/EventPrediction train corpus/train.tsv checkpo
 ```sh
 CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
   PYTORCH_VERSION=2.5.1 PYTORCH_FLAVOR=cu124 \
-  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-depth-epoch-results config/bert-gpu-depth-epoch.properties
+  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-depth-epoch-results config/bert-gpu-depth-epoch.properties 5 paper
 ```
 
 元の評価 20 グラフ（83 対象）での最終結果。各 seed を専用の JVM で実行したため、各回の学習時間には CUDA 初期化とモデル保存を含む。
@@ -221,7 +223,7 @@ seed 42 の上位 2 構成を seed 43 と 44 で追加評価した。同点の�
 ```sh
 CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
   PYTORCH_VERSION=2.5.1 PYTORCH_FLAVOR=cu124 \
-  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-size-results config/bert-gpu-size-sweep.properties
+  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-size-results config/bert-gpu-size-sweep.properties 5 paper
 ```
 
 元の評価 20 グラフの 83 対象に対する結果。
@@ -316,9 +318,9 @@ Walk 最大深さ 4 辺、位置単位マスク 20%、8 epoch、attention head 4
 | 個別 | 3 | 確率平均 | 0.538 |
 | 個別 | 5 | 確率平均 | 0.564 |
 
-検証で選んだ個別 5 Walk・確率平均を元の 83 対象で確認した。seed 42〜46 の平均は **0.629（261/415 件）** で、既存の連結 3 Walk・多数決は **0.455（189/415 件）** だった。これは試作用のコードでの計測で、通常の `predict` は論文の連結・多数決を使用する。
+検証で選んだ個別 5 Walk・確率平均を元の 83 対象で確認した。seed 42〜46 の平均は **0.629（261/415 件）** で、既存の連結 3 Walk・多数決は **0.455（189/415 件）** だった。この比較に基づき、通常の `predict` は個別 5 Walk・確率平均を使う。
 
-幅 256・6 層にも同じ個別 5 Walk・確率平均を適用すると、5 seed 平均の Hits@1 は **0.641（266/415 件）** だった。
+幅 256・6 層に同じ個別 5 Walk・確率平均を適用した構成を参照設定とした。既存の 5 チェックポイントで CLI の既定動作を確認し、平均 Hits@1 **0.641（266/415 件）** を再現した。
 
 ## TransE のハイパーパラメータ探索
 

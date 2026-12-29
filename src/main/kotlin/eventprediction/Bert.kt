@@ -31,12 +31,12 @@ private const val UNK = "[UNK]"
 
 internal data class BertSettings(
     val length: Int = 32,
-    val width: Int = 32,
+    val width: Int = 256,
     val heads: Int = 4,
-    val layers: Int = 2,
+    val layers: Int = 6,
     val batch: Int = 64,
-    val epochs: Int = 3,
-    val learningRate: Float = 0.001f,
+    val epochs: Int = 8,
+    val learningRate: Float = 0.0005f,
     val seed: Long = 42,
 ) {
     init {

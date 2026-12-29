@@ -69,8 +69,8 @@ fun main(args: Array<String>) {
             }
 
             "predict" -> {
-                require(args.size == 4) { "Usage: predict CHECKPOINT_DIR CORPUS_DIR PREDICTIONS.tsv" }
-                predictBert(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]))
+                require(args.size in 4..5) { "Usage: predict CHECKPOINT_DIR CORPUS_DIR PREDICTIONS.tsv [independent|paper]" }
+                predictBert(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), PredictionMode.parse(args.getOrNull(4)))
             }
 
             "evaluate" -> {
@@ -87,9 +87,15 @@ fun main(args: Array<String>) {
             }
 
             "experiment" -> {
-                require(args.size in 3..5) { "Usage: experiment CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [RUNS]]" }
+                require(args.size in 3..6) { "Usage: experiment CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [RUNS [independent|paper]]]" }
                 val settings = args.getOrNull(3)?.let { BertSettings.read(Path.of(it)) } ?: BertSettings()
-                runExperiment(Path.of(args[1]), Path.of(args[2]), settings, args.getOrNull(4)?.toInt() ?: 5)
+                runExperiment(
+                    Path.of(args[1]),
+                    Path.of(args[2]),
+                    settings,
+                    args.getOrNull(4)?.toInt() ?: 5,
+                    PredictionMode.parse(args.getOrNull(5)),
+                )
             }
 
             "transe" -> {

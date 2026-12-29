@@ -40,9 +40,16 @@ fun main(args: Array<String>) {
             }
 
             "train" -> {
-                require(args.size in 3..4) { "Usage: train TRAIN.tsv CHECKPOINT_DIR [SETTINGS.properties]" }
+                require(args.size in 3..5) { "Usage: train TRAIN.tsv CHECKPOINT_DIR [SETTINGS.properties [SNAPSHOT_EPOCHS]]" }
                 val settings = args.getOrNull(3)?.let { BertSettings.read(Path.of(it)) } ?: BertSettings()
-                trainBert(Path.of(args[1]), Path.of(args[2]), settings)
+                val snapshots =
+                    args
+                        .getOrNull(4)
+                        ?.split(',')
+                        ?.map(String::toInt)
+                        ?.toSet()
+                        .orEmpty()
+                trainBert(Path.of(args[1]), Path.of(args[2]), settings, snapshots)
             }
 
             "fill" -> {

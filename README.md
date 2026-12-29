@@ -106,3 +106,55 @@ CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
 | 平均 | 18.013 | 18.160 |
 
 最初の試行は同じ JVM での CUDA 初期化を含む。既定設定の GPU 上での平均 Hits@1 は 0.280（評価対象 83 件）。
+
+## GPU でのハイパーパラメータ探索
+
+元の学習 100 グラフをシナリオ単位で学習 80・検証 20 に分けた。元の評価 20 グラフは設定の選定に使わず、採用設定を学習 100 グラフで再学習した後に評価した。探索コーパスは seed 42、最大深さ 4 辺、グラフ当たり 100 Walk。検証対象は 75 件。論文では Walk 数が指定されているが、深さは記載されていない。
+
+| 埋め込み幅 | 層 | epoch | 学習率 | 検証 Hits@1 (42) | 43 | 44 | 3 回平均 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 2 | 3 | 0.001 | 0.347 | 0.360 | 0.373 | 0.360 |
+| 32 | 2 | 10 | 0.001 | 0.440 | | | |
+| 32 | 2 | 10 | 0.0005 | 0.387 | | | |
+| 64 | 2 | 8 | 0.001 | 0.453 | | | |
+| 64 | 2 | 8 | 0.002 | 0.493 | 0.480 | 0.493 | 0.489 |
+| **64** | **3** | **8** | **0.001** | **0.467** | **0.507** | **0.493** | **0.489** |
+
+seed 42 の上位 2 構成と既定設定を seed 43・44 で追加評価した。上位 2 構成は 3 回の合計で 110/225 件の正解となったため、事前に指定した構成名の辞書順により、3 層の構成を採用した。ヘッド数は 4、バッチサイズは 64 で固定した。
+
+検証用には元の学習マニフェストから以下のグループを移した。再作成したマニフェストの SHA-256 は `da86424a23c502a9b70d695ad4b180c9612029e0a6ae10e0ffc15949749366b3`。
+
+```text
+Clean_fridge
+Clean_sofa
+Drink_alcohol
+Fall_while_standing_quietly
+Get_out_of_bed
+Hand_washing
+LegOpp
+Put_away_groceries_from_fridge
+Read_textbook
+Workout
+Write_notes
+```
+
+採用設定で元のコーパスを評価するコマンドは以下のとおり。
+
+```sh
+CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
+  PYTORCH_VERSION=2.5.1 PYTORCH_FLAVOR=cu124 \
+  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-tuned-results config/bert-gpu-tuned.properties
+```
+
+深さ 4 辺での最終評価では、83 対象に対して次の Hits@1 を得た。
+
+| 設定 | 42 | 43 | 44 | 45 | 46 | 平均 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| GPU 既定 | 0.289 | 0.265 | 0.277 | 0.289 | 0.277 | 0.280 |
+| 幅・層・学習率・epoch の探索後 | 0.386 | 0.398 | 0.434 | 0.446 | 0.386 | 0.410 |
+
+深さとエポック数を比較する場合は、`prepare` の深さ引数で検証コーパスを作り直す。以下の例では設定ファイルで `epochs=12` とし、同一の学習中に 3・5・8 epoch 時点のモデルを保存する。12 epoch 時点のモデルはチェックポイントディレクトリ直下に保存される。
+
+```sh
+build/install/EventPrediction/bin/EventPrediction train corpus/train.tsv checkpoint sweep.properties 3,5,8
+```

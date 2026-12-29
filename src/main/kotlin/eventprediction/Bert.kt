@@ -170,7 +170,9 @@ internal fun trainBert(
     corpus: Path,
     checkpoint: Path,
     settings: BertSettings,
+    snapshotEpochs: Set<Int> = emptySet(),
 ) {
+    require(snapshotEpochs.all { it in 1..settings.epochs }) { "Snapshot epochs must be in 1..${settings.epochs}" }
     val examples =
         Files.readAllLines(corpus).flatMap { line ->
             val (encoded, labels) = line.split('\t')
@@ -227,11 +229,24 @@ internal fun trainBert(
                     println(message)
                     log.appendLine(message)
                     log.flush()
+                    if (epoch + 1 in snapshotEpochs) {
+                        saveCheckpoint(model, checkpoint.resolve("epoch-${epoch + 1}"), words, settings.copy(epochs = epoch + 1))
+                    }
                 }
             }
-            model.save(checkpoint, "bert")
+            saveCheckpoint(model, checkpoint, words, settings)
         }
     }
+}
+
+private fun saveCheckpoint(
+    model: Model,
+    checkpoint: Path,
+    words: List<String>,
+    settings: BertSettings,
+) {
+    Files.createDirectories(checkpoint)
+    model.save(checkpoint, "bert")
     Files.write(checkpoint.resolve("vocabulary.txt"), words.map(::encode))
     settings.write(checkpoint.resolve("bert.properties"))
 }

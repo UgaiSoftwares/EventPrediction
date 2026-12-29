@@ -65,7 +65,7 @@ private class KnowledgeEmbedding(
     size: Int,
     private val complex: Boolean,
     random: Random,
-    private val settings: TransESettings,
+    private val settings: EmbeddingSettings,
 ) {
     private val entities = vectors(size, random, settings.dimension)
     private val relations = vectors(size, random, settings.dimension)
@@ -132,7 +132,7 @@ private fun trainKnowledgeEmbedding(
     words: List<String>,
     complex: Boolean,
     random: Random,
-    settings: TransESettings,
+    settings: EmbeddingSettings,
 ): KnowledgeEmbedding {
     val model = KnowledgeEmbedding(words.size, complex, random, settings)
     val observed = links.toHashSet()
@@ -287,9 +287,12 @@ internal fun runBaselines(
     output: Path,
     seed: Long,
     runs: Int,
-    transE: TransESettings? = null,
+    settings: EmbeddingSettings = EmbeddingSettings(),
+    embeddingMethod: String? = null,
 ) {
     require(runs > 0)
+    require(embeddingMethod == null || embeddingMethod in setOf("TransE", "ComplEx"))
+    require(embeddingMethod == "TransE" || settings.dimension % 2 == 0) { "ComplEx dimension must be even (real and imaginary parts)" }
     Files.createDirectories(output)
     val walkTokens = readTrainingWalks(corpus.resolve("train.tsv"))
     val words = walkTokens.flatten().toSortedSet().toList()
@@ -302,7 +305,7 @@ internal fun runBaselines(
     val walks = readEvaluationWalks(corpus.resolve("evaluation.tsv"))
     val queries = targets.associateWith { findQuery(it, walks[it.graph].orEmpty(), ids) }
     val candidates = NodeKind.entries.associateWith { kind -> words.indices.filter { words[it].startsWith("${kind.name}:") } }
-    val methods = if (transE == null) listOf("TransE", "ComplEx", "CBOW", "Skip-gram") else listOf("TransE")
+    val methods = if (embeddingMethod == null) listOf("TransE", "ComplEx", "CBOW", "Skip-gram") else listOf(embeddingMethod)
     val rates = methods.associateWith { mutableListOf<Double>() }
     Files.newBufferedWriter(output.resolve("comparison.tsv")).use { report ->
         report.appendLine("method\tseed\tseconds\t$HITS_HEADER")
@@ -315,7 +318,7 @@ internal fun runBaselines(
                     measureTime {
                         val scorer: (LinkQuery, Int) -> Float
                         if (method == "TransE" || method == "ComplEx") {
-                            val model = trainKnowledgeEmbedding(links, words, method == "ComplEx", random, transE ?: TransESettings())
+                            val model = trainKnowledgeEmbedding(links, words, method == "ComplEx", random, settings)
                             scorer = { query, candidate -> model.score(query.fill(candidate)) }
                         } else {
                             val embeddings = wordEmbeddings(encodedWalks, words.size, method == "CBOW", random)

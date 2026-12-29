@@ -98,15 +98,18 @@ fun main(args: Array<String>) {
                 )
             }
 
-            "transe" -> {
-                require(args.size in 3..6) { "Usage: transe CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [SEED [RUNS]]]" }
-                val settings = args.getOrNull(3)?.let { TransESettings.read(Path.of(it)) } ?: TransESettings()
+            "transe", "complex" -> {
+                val command = args[0]
+                require(args.size in 3..6) { "Usage: $command CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [SEED [RUNS]]]" }
+                val settings = args.getOrNull(3)?.let { EmbeddingSettings.read(Path.of(it)) } ?: EmbeddingSettings()
+                val method = if (command == "transe") "TransE" else "ComplEx"
                 runBaselines(
                     Path.of(args[1]),
                     Path.of(args[2]),
                     args.getOrNull(4)?.toLong() ?: 42L,
                     args.getOrNull(5)?.toInt() ?: 5,
                     settings,
+                    method,
                 )
             }
 

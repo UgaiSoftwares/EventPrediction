@@ -346,3 +346,28 @@ Kotlin の TransE 実装を用い、埋め込み次元 25・50・100・200、学
 ./gradlew installDist
 build/install/EventPrediction/bin/EventPrediction transe corpus transe-results config/transe-validation-best.properties 42 5
 ```
+
+## ComplEx のハイパーパラメータ探索
+
+埋め込み次元 32・50・100・200、学習率 0.01・0.05・0.1、epoch 15・30・90、head・tail 各側の負例候補抽出回数 1・3 の 72 構成を比較した。設定上の次元は実部と虚部を合わせた幅で、100 は 50 個の複素成分に相当する。分割、seed、同点時の選定基準は TransE の探索と共通。
+
+| 設定 | 次元 | 学習率 | epoch | 各側の負例抽出回数 | 検証平均 Hits@1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 既定 | 200 | 0.05 | 30 | 1 | 0.227 |
+| 1 位 | 100 | 0.05 | 90 | 1 | 0.293 |
+| 2 位 | 200 | 0.05 | 90 | 1 | 0.289 |
+| 3 位 | 200 | 0.1 | 90 | 1 | 0.289 |
+
+検証 1 位を元の学習 100 グラフで学習し、評価 20 グラフの 83 対象で seed 42〜46 の 5 回を比較した。
+
+| 設定 | 42 | 43 | 44 | 45 | 46 | 最終評価 Hits@1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 既定 | 0.120 | 0.157 | 0.169 | 0.157 | 0.133 | 0.147 |
+| 検証 1 位 | 0.157 | 0.181 | 0.169 | 0.108 | 0.169 | 0.157 |
+
+検証 1 位を再実行する。
+
+```sh
+./gradlew installDist
+build/install/EventPrediction/bin/EventPrediction complex corpus complex-results config/complex-validation-best.properties 42 5
+```

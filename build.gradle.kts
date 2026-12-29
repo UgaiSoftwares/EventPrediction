@@ -28,20 +28,22 @@ application {
 }
 
 // The published jRDF2Vec jar bundles an older Jena. Keep only its walk index on our classpath.
-val jrdf2vec by configurations.creating {
-    isTransitive = false
-}
-
-val jrdf2vecWalkIndex by tasks.registering(Jar::class) {
-    archiveBaseName.set("jrdf2vec-walk-index")
-    archiveVersion.set("1.2")
-    from({ jrdf2vec.map { zipTree(it) } }) {
-        include("de/uni_mannheim/informatik/dws/jrdf2vec/walk_generation/data_structures/**")
-        include("META-INF/LICENSE*")
+val jrdf2vec =
+    configurations.create("jrdf2vec") {
+        isTransitive = false
     }
-}
+
+val jrdf2vecWalkIndex =
+    tasks.register<Jar>("jrdf2vecWalkIndex") {
+        archiveBaseName.set("jrdf2vec-walk-index")
+        archiveVersion.set("1.2")
+        from({ jrdf2vec.map { zipTree(it) } }) {
+            include("de/uni_mannheim/informatik/dws/jrdf2vec/walk_generation/data_structures/**")
+            include("META-INF/LICENSE*")
+        }
+    }
 
 dependencies {
-    jrdf2vec("de.uni-mannheim.informatik.dws:jrdf2vec:1.2")
+    add(jrdf2vec.name, "de.uni-mannheim.informatik.dws:jrdf2vec:1.2")
     implementation(files(jrdf2vecWalkIndex))
 }

@@ -1,0 +1,335 @@
+package eventprediction
+
+import ai.djl.Device
+import ai.djl.Model
+import ai.djl.ndarray.NDList
+import ai.djl.ndarray.types.Shape
+import ai.djl.nn.Activation
+import ai.djl.nn.SequentialBlock
+import ai.djl.nn.core.Linear
+import ai.djl.training.DefaultTrainingConfig
+import ai.djl.training.loss.Loss
+import ai.djl.training.optimizer.Optimizer
+import ai.djl.training.tracker.Tracker
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.math.exp
+import kotlin.math.sqrt
+import kotlin.random.Random
+import kotlin.time.measureTime
+
+private const val DIMENSION = 200
+
+private data class Link(
+    val head: Int,
+    val relation: Int,
+    val tail: Int,
+)
+
+private data class LinkQuery(
+    val neighbor: Int,
+    val relation: Int,
+    val missingHead: Boolean,
+) {
+    fun fill(candidate: Int): Link = if (missingHead) Link(candidate, relation, neighbor) else Link(neighbor, relation, candidate)
+}
+
+private fun readTrainingWalks(path: Path): List<List<String>> =
+    Files.readAllLines(path).filterIndexed { i, _ -> i % 5 == 0 }.map { line ->
+        val (encoded, labels) = line.split('\t')
+        val tokens = encoded.split(',').map(::decode).toMutableList()
+        labels.split(',').forEach {
+            val (index, label) = it.split(':', limit = 2)
+            tokens[index.toInt()] = decode(label)
+        }
+        tokens
+    }
+
+private fun vectors(
+    size: Int,
+    random: Random,
+): Array<FloatArray> = Array(size) { FloatArray(DIMENSION) { random.nextFloat() * 0.2f - 0.1f } }
+
+private fun dot(
+    a: FloatArray,
+    b: FloatArray,
+): Float {
+    var sum = 0f
+    for (i in a.indices) sum += a[i] * b[i]
+    return sum
+}
+
+private fun sigmoid(score: Float): Float = (1.0 / (1.0 + exp(-score.toDouble()))).toFloat()
+
+private class KnowledgeEmbedding(
+    size: Int,
+    private val complex: Boolean,
+    random: Random,
+) {
+    private val entities = vectors(size, random)
+    private val relations = vectors(size, random)
+
+    fun score(link: Link): Float {
+        val h = entities[link.head]
+        val r = relations[link.relation]
+        val t = entities[link.tail]
+        var result = 0f
+        if (complex) {
+            val half = DIMENSION / 2
+            for (i in 0 until half) {
+                val j = i + half
+                result += (h[i] * r[i] - h[j] * r[j]) * t[i] + (h[i] * r[j] + h[j] * r[i]) * t[j]
+            }
+        } else {
+            for (i in h.indices) {
+                val delta = h[i] + r[i] - t[i]
+                result -= delta * delta
+            }
+            result += 1f
+        }
+        return result
+    }
+
+    fun update(
+        link: Link,
+        label: Float,
+    ) {
+        val h = entities[link.head]
+        val r = relations[link.relation]
+        val t = entities[link.tail]
+        val factor = 0.05f * (label - sigmoid(score(link)))
+        if (complex) {
+            val half = DIMENSION / 2
+            for (i in 0 until half) {
+                val j = i + half
+                val hr = h[i]
+                val hi = h[j]
+                val rr = r[i]
+                val ri = r[j]
+                val tr = t[i]
+                val ti = t[j]
+                h[i] += factor * (rr * tr + ri * ti)
+                h[j] += factor * (rr * ti - ri * tr)
+                r[i] += factor * (hr * tr + hi * ti)
+                r[j] += factor * (hr * ti - hi * tr)
+                t[i] += factor * (hr * rr - hi * ri)
+                t[j] += factor * (hr * ri + hi * rr)
+            }
+        } else {
+            for (i in h.indices) {
+                val update = factor * 2f * (h[i] + r[i] - t[i])
+                h[i] -= update
+                r[i] -= update
+                t[i] += update
+            }
+        }
+    }
+}
+
+private fun trainKnowledgeEmbedding(
+    links: List<Link>,
+    words: List<String>,
+    complex: Boolean,
+    random: Random,
+): KnowledgeEmbedding {
+    val model = KnowledgeEmbedding(words.size, complex, random)
+    val observed = links.toHashSet()
+    val replacements = words.indices.groupBy { words[it].substringBefore(':') }
+    repeat(30) {
+        for (link in links.shuffled(random)) {
+            model.update(link, 1f)
+            for (missingHead in listOf(true, false)) {
+                val original = if (missingHead) link.head else link.tail
+                val replacement = replacements.getValue(words[original].substringBefore(':')).random(random)
+                val negative = if (missingHead) link.copy(head = replacement) else link.copy(tail = replacement)
+                if (negative !in observed) model.update(negative, 0f)
+            }
+        }
+    }
+    return model
+}
+
+private fun wordEmbeddings(
+    walks: List<List<Int>>,
+    size: Int,
+    cbow: Boolean,
+    random: Random,
+): Array<FloatArray> {
+    val input = vectors(size, random)
+    val output = Array(size) { FloatArray(DIMENSION) }
+
+    fun update(
+        context: List<Int>,
+        target: Int,
+    ) {
+        val mean = FloatArray(DIMENSION)
+        for (id in context) for (d in mean.indices) mean[d] += input[id][d] / context.size
+        val delta = FloatArray(DIMENSION)
+        repeat(4) { step ->
+            val candidate = if (step == 0) target else random.nextInt(size)
+            if (step > 0 && candidate == target) return@repeat
+            val weights = output[candidate]
+            val factor = 0.025f * ((if (step == 0) 1f else 0f) - sigmoid(dot(mean, weights)))
+            for (d in mean.indices) {
+                delta[d] += factor * weights[d]
+                weights[d] += factor * mean[d]
+            }
+        }
+        for (id in context) for (d in delta.indices) input[id][d] += delta[d] / context.size
+    }
+    repeat(3) {
+        for (walk in walks.shuffled(random)) {
+            for (i in walk.indices) {
+                val context = ((i - 2).coerceAtLeast(0)..(i + 2).coerceAtMost(walk.lastIndex)).filter { it != i }.map { walk[it] }
+                if (context.isEmpty()) continue
+                if (cbow) update(context, walk[i]) else context.forEach { update(listOf(walk[i]), it) }
+            }
+        }
+    }
+    return input
+        .map { vector ->
+            val norm = sqrt(dot(vector, vector)).coerceAtLeast(1e-8f)
+            FloatArray(DIMENSION) { vector[it] / norm }
+        }.toTypedArray()
+}
+
+private fun densePredictions(
+    links: List<Link>,
+    embeddings: Array<FloatArray>,
+    queries: List<LinkQuery>,
+    seed: Long,
+): Map<LinkQuery, FloatArray> {
+    val predictions = mutableMapOf<LinkQuery, FloatArray>()
+    for (missingHead in listOf(true, false)) {
+        val selected = queries.filter { it.missingHead == missingHead }.distinct()
+        if (selected.isEmpty()) continue
+        ai.djl.engine.Engine
+            .getEngine("PyTorch")
+            .setRandomSeed(seed.toInt())
+        val modelBlock = SequentialBlock()
+        repeat(31) {
+            modelBlock.add(Linear.builder().setUnits(64).build())
+            modelBlock.add(Activation::gelu)
+        }
+        modelBlock.add(Linear.builder().setUnits(DIMENSION.toLong()).build())
+        val loss = Loss.l2Loss()
+        val config =
+            DefaultTrainingConfig(loss)
+                .optDevices(arrayOf(Device.cpu()))
+                .optOptimizer(Optimizer.adam().optLearningRateTracker(Tracker.fixed(0.001f)).build())
+        Model.newInstance("walk-link", Device.cpu(), "PyTorch").use { model ->
+            model.block = modelBlock
+            model.newTrainer(config).use { trainer ->
+                val random = Random(seed)
+                trainer.initialize(Shape(64, 2L * DIMENSION))
+                repeat(12) {
+                    for (batch in links.shuffled(random).chunked(64)) {
+                        trainer.manager.newSubManager().use { manager ->
+                            val input = FloatArray(batch.size * 2 * DIMENSION)
+                            val labels = FloatArray(batch.size * DIMENSION)
+                            batch.forEachIndexed { i, link ->
+                                embeddings[if (missingHead) link.tail else link.head].copyInto(input, i * 2 * DIMENSION)
+                                embeddings[link.relation].copyInto(input, (i * 2 + 1) * DIMENSION)
+                                embeddings[if (missingHead) link.head else link.tail].copyInto(labels, i * DIMENSION)
+                            }
+                            trainer.newGradientCollector().use { gradients ->
+                                val result = trainer.forward(NDList(manager.create(input, Shape(batch.size.toLong(), 2L * DIMENSION))))
+                                gradients
+                                    .backward(
+                                        loss
+                                            .evaluate(
+                                                NDList(manager.create(labels, Shape(batch.size.toLong(), DIMENSION.toLong()))),
+                                                result,
+                                            ),
+                                    )
+                            }
+                            trainer.step()
+                        }
+                    }
+                }
+                for (query in selected) {
+                    trainer.manager.newSubManager().use { manager ->
+                        val input = embeddings[query.neighbor] + embeddings[query.relation]
+                        predictions[query] = trainer.evaluate(NDList(manager.create(input, Shape(1, 2L * DIMENSION)))).head().toFloatArray()
+                    }
+                }
+            }
+        }
+    }
+    return predictions
+}
+
+private fun findQuery(
+    target: Target,
+    walks: List<Walk>,
+    ids: Map<String, Int>,
+): LinkQuery? {
+    for (walk in walks) {
+        for (i in walk.ids.indices step 2) {
+            if (walk.ids[i] != target.node) continue
+            for (offset in listOf(-2, 2)) {
+                val neighbor = ids[walk.tokens.getOrNull(i + offset)] ?: continue
+                val relation = ids[walk.tokens[i + offset / 2]] ?: continue
+                return LinkQuery(neighbor, relation, offset > 0)
+            }
+        }
+    }
+    return null
+}
+
+internal fun runBaselines(
+    corpus: Path,
+    output: Path,
+    seed: Long,
+    runs: Int,
+) {
+    require(runs > 0)
+    Files.createDirectories(output)
+    val walkTokens = readTrainingWalks(corpus.resolve("train.tsv"))
+    val words = walkTokens.flatten().toSortedSet().toList()
+    val ids = words.withIndex().associate { it.value to it.index }
+    val encodedWalks = walkTokens.map { walk -> walk.map(ids::getValue) }
+    val links =
+        encodedWalks.flatMap { walk -> (0 until walk.size - 2 step 2).map { Link(walk[it], walk[it + 1], walk[it + 2]) } }.distinct()
+    require(links.isNotEmpty()) { "No training links found" }
+    val targets = readTargets(corpus.resolve("targets.tsv"))
+    val walks = readEvaluationWalks(corpus.resolve("evaluation.tsv"))
+    val queries = targets.associateWith { findQuery(it, walks[it.graph].orEmpty(), ids) }
+    val candidates = NodeKind.entries.associateWith { kind -> words.indices.filter { words[it].startsWith("${kind.name}:") } }
+    val methods = listOf("TransE", "ComplEx", "CBOW", "Skip-gram")
+    val rates = methods.associateWith { mutableListOf<Double>() }
+    Files.newBufferedWriter(output.resolve("comparison.tsv")).use { report ->
+        report.appendLine("method\tseed\tseconds\t$HITS_HEADER")
+        repeat(runs) { run ->
+            for (method in methods) {
+                val runSeed = seed + run
+                val random = Random(runSeed)
+                val path = output.resolve("$method-$runSeed.tsv")
+                val elapsed =
+                    measureTime {
+                        val scorer: (LinkQuery, Int) -> Float
+                        if (method == "TransE" || method == "ComplEx") {
+                            val model = trainKnowledgeEmbedding(links, words, method == "ComplEx", random)
+                            scorer = { query, candidate -> model.score(query.fill(candidate)) }
+                        } else {
+                            val embeddings = wordEmbeddings(encodedWalks, words.size, method == "CBOW", random)
+                            val estimates = densePredictions(links, embeddings, queries.values.filterNotNull(), runSeed)
+                            scorer = { query, candidate -> dot(estimates.getValue(query), embeddings[candidate]) }
+                        }
+                        Files.newBufferedWriter(path).use { predictions ->
+                            for ((target, query) in queries) {
+                                val prediction = query?.let { q -> candidates.getValue(target.kind).maxByOrNull { scorer(q, it) } }
+                                predictions
+                                    .appendLine("${target.graph}\t${target.node}\t${prediction?.let { encode(words[it]) }.orEmpty()}")
+                            }
+                        }
+                    }
+                val metrics = evaluate(corpus.resolve("truth.tsv"), path, ids.keys)
+                for (hits in metrics) report.appendLine("$method\t$runSeed\t${elapsed.inWholeMilliseconds / 1000.0}\t${hits.row()}")
+                report.flush()
+                rates.getValue(method).add(metrics.first().rate)
+            }
+        }
+        for ((method, scores) in rates) report.appendLine("$method\tmean\t\tall\t\t\t\t\t${scores.average()}")
+    }
+}

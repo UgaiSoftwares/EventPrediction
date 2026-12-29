@@ -57,3 +57,25 @@ build/install/EventPrediction/bin/EventPrediction evaluate corpus/truth.tsv pred
 ```
 
 `results.tsv` に各 seed の全体・行動・対象物の Hits@1 と所要時間、全体の 5 回平均を出力する。未知語や予測できなかった対象も分母に含まれる。
+
+## 比較実験（#7）
+
+```sh
+OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction baselines corpus baseline-results 42 5
+```
+
+同じ学習 Walk と評価対象を使い、TransE、ComplEx、CBOW、Skip-gram を評価する。TransE・ComplEx は Kotlin の負例サンプリングによる学習、CBOW・Skip-gram は Kotlin の単語埋め込みと DJL の head・tail 別 32 層全結合ネットワークを使う。TransE のスコアは二乗 L2 距離を使う。評価対象に隣接する最初の可視リンクをクエリとし、相手ノードと述語を学習で観測済みの場合に、学習語彙の同種候補を順位付けする。基準は BERT と同じ対象単位の Hits@1。結果は `comparison.tsv` に出力する。
+
+### KGRC4SI-RDF 5.0.0 での結果
+
+分割 seed とコーパス seed はともに 42、Walk の深さは 4、BERT の学習 seed は 42〜46、各 3 epoch。分割マニフェストの SHA-256 は `85533b9d7db4d7b7b111dd0ce571b99e66f5dbb208ecdd19c07522cdf4403a87`。評価対象は行動 40 件・対象物 43 件。CPU 上で BERT を学習し、比較手法も同じ対象で各 5 回評価した。
+
+| 手法 | seed 42 | 43 | 44 | 45 | 46 | 平均 Hits@1 | 論文 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| BERT | 0.253 | 0.373 | 0.301 | 0.253 | 0.361 | 0.308 | 0.82 |
+| TransE | 0.120 | 0.145 | 0.145 | 0.133 | 0.133 | 0.135 | 0.43 |
+| ComplEx | 0.120 | 0.157 | 0.169 | 0.157 | 0.133 | 0.147 | 0.52 |
+| CBOW | 0.012 | 0.036 | 0.036 | 0.036 | 0.024 | 0.029 | 0.48 |
+| Skip-gram | 0.000 | 0.181 | 0.000 | 0.024 | 0.000 | 0.041 | 0.38 |
+
+BERT の学習は各回約 52〜53 秒（ログの作成・更新時刻から計測）。論文の元の分割、Walk 生成の条件、モデル構成の詳細は入手できておらず、上表の論文列は別条件の参照値。比較実装では OpenKE の代わりに Kotlin で TransE・ComplEx を学習し、CBOW・Skip-gram の予測器も DJL で構成した。

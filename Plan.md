@@ -53,7 +53,7 @@ JDK 21 を用意し、`./gradlew ktlintFormat` で整形、`./gradlew build` で
 
 ### 7. 論文の比較手法と再現実験の報告
 
-- TransE・ComplEx は OpenKE、CBOW・Skip-gram は jRDF2Vec を使う。Walk 埋め込みのリンク予測では論文記載の 32 層全結合ネットワークで head・tail それぞれを予測し、埋め込み次元は 200 とする。学習・評価分割と欠損対象を揃え、候補集合や欠損対象とリンク予測クエリの対応を記録する。
+- 論文は TransE・ComplEx に OpenKE、CBOW・Skip-gram に jRDF2Vec を使用した。本実装では Kotlin で各埋め込みを学習し、CBOW・Skip-gram の入力に jRDF2Vec の索引から生成した Walk、予測用の全結合ネットワークに DJL を使う。Walk 埋め込みのリンク予測では論文記載の 32 層全結合ネットワークで head・tail それぞれを予測し、埋め込み次元は 200 とする。学習・評価分割と欠損対象を揃え、候補集合や欠損対象とリンク予測クエリの対応を記録する。
 - 固定分割で各手法を 5 回実行し、Hits@1 と条件差を報告する。論文の参照値は BERT 0.82、TransE 0.43、ComplEx 0.52、CBOW 0.48、Skip-gram 0.38。
 - 完了条件は、各手法の実測値と平均を一つの比較表で確認でき、設定と再実行コマンドを追跡できること。
 

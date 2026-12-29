@@ -79,6 +79,11 @@ fun main(args: Array<String>) {
                 runExperiment(Path.of(args[1]), Path.of(args[2]), settings, args.getOrNull(4)?.toInt() ?: 5)
             }
 
+            "baselines" -> {
+                require(args.size in 3..5) { "Usage: baselines CORPUS_DIR OUTPUT_DIR [SEED [RUNS]]" }
+                runBaselines(Path.of(args[1]), Path.of(args[2]), args.getOrNull(3)?.toLong() ?: 42L, args.getOrNull(4)?.toInt() ?: 5)
+            }
+
             else -> {
                 error(SPLIT_USAGE)
             }

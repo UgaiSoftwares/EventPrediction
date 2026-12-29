@@ -16,6 +16,7 @@ dependencies {
     implementation("org.apache.jena:jena-arq:6.2.0")
     implementation("ai.djl:api:0.41.0")
     runtimeOnly("ai.djl.pytorch:pytorch-engine:0.41.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 ktlint {

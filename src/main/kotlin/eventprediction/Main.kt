@@ -60,6 +60,25 @@ fun main(args: Array<String>) {
                 predictBert(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]))
             }
 
+            "evaluate" -> {
+                require(args.size in 3..4) { "Usage: evaluate TRUTH.tsv PREDICTIONS.tsv [VOCABULARY.txt]" }
+                val vocabulary =
+                    args.getOrNull(3)?.let {
+                        java.nio.file.Files
+                            .readAllLines(Path.of(it))
+                            .map(::decode)
+                            .toSet()
+                    }
+                println(HITS_HEADER)
+                evaluate(Path.of(args[1]), Path.of(args[2]), vocabulary).forEach { println(it.row()) }
+            }
+
+            "experiment" -> {
+                require(args.size in 3..5) { "Usage: experiment CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [RUNS]]" }
+                val settings = args.getOrNull(3)?.let { BertSettings.read(Path.of(it)) } ?: BertSettings()
+                runExperiment(Path.of(args[1]), Path.of(args[2]), settings, args.getOrNull(4)?.toInt() ?: 5)
+            }
+
             else -> {
                 error(SPLIT_USAGE)
             }

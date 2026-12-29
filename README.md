@@ -46,3 +46,14 @@ build/install/EventPrediction/bin/EventPrediction predict checkpoint corpus pred
 ```
 
 欠損ノードを含む先頭の異なる Walk を最大 3 本選び、対象の最初の位置を保持して各 Walk を切り詰め、区切りトークン付きで連結する。各 Walk は対象の最初の位置から同じ種別の候補に 1 票を投じる。同票は先頭の票を優先する。Walk が 1〜2 本しかない場合はその票を用い、0 本の場合は予測不能とする。`targets.tsv` はグラフ ID・ノード ID・種別のみを含み、予測コマンドは `truth.tsv` を読み込まない。
+
+## Hits@1 と再実行（#6）
+
+一つのマニフェストから `prepare` で生成したコーパスを使い回すと、各試行で同じ学習・評価分割と欠損位置を使える。以下は既定の seed 42〜46 で学習から評価まで実行する。
+
+```sh
+OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction experiment corpus experiment-results
+build/install/EventPrediction/bin/EventPrediction evaluate corpus/truth.tsv predictions.tsv checkpoint/vocabulary.txt
+```
+
+`results.tsv` に各 seed の全体・行動・対象物の Hits@1 と所要時間、全体の 5 回平均を出力する。未知語や予測できなかった対象も分母に含まれる。

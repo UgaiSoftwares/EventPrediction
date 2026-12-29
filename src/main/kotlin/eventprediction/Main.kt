@@ -39,6 +39,22 @@ fun main(args: Array<String>) {
                 )
             }
 
+            "train" -> {
+                require(args.size in 3..4) { "Usage: train TRAIN.tsv CHECKPOINT_DIR [SETTINGS.properties]" }
+                val settings = args.getOrNull(3)?.let { BertSettings.read(Path.of(it)) } ?: BertSettings()
+                trainBert(Path.of(args[1]), Path.of(args[2]), settings)
+            }
+
+            "fill" -> {
+                require(args.size >= 3) { "Usage: fill CHECKPOINT_DIR TOKENS... (include [MASK])" }
+                val tokens = listOf(CLS) + args.drop(2) + SEP
+                BertPredictor(Path.of(args[1])).use { predictor ->
+                    for (scores in predictor.logits(tokens, tokens.indices.filter { tokens[it] == MASK })) {
+                        println(predictor.words[scores.indices.maxBy { scores[it] }])
+                    }
+                }
+            }
+
             else -> {
                 error(SPLIT_USAGE)
             }

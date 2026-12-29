@@ -29,3 +29,12 @@ build/install/EventPrediction/bin/EventPrediction prepare /path/to/KGRC-RDF spli
 ```
 
 jRDF2Vec 1.2 のトリプル索引を使用し、前後方向の隣接辺から Kotlin の seed 付き乱数で Walk を選ぶ。逆向き述語には `^` を付ける。同じ辺の直後の折り返しを除き、続行できなければ打ち切る。深さは辺数を指定する。マスク数は対象数の 20% を四捨五入し、対象がある場合は最低 1 件。学習時は対象を含む Walk ごとに 5 回抽出し、評価時はグラフ中の欠損対象を決めてから同一 ID の全出現をマスクする。設定と学習、評価入力、正解を別ファイルに保存する。
+
+## DJL で BERT を学習（#4）
+
+```sh
+build/install/EventPrediction/bin/EventPrediction train corpus/train.tsv checkpoint
+build/install/EventPrediction/bin/EventPrediction fill checkpoint 'ACTION:walk' 'REL:mainObject' '[MASK]'
+```
+
+DJL の BERT エンコーダーと PyTorch CPU エンジンを使用する。初回に対応するネイティブライブラリを DJL が取得する場合がある。語彙は学習 Walk の入力と正解のみから構築する。任意の Java properties ファイルを第 4 引数に指定すると、`length`、`width`、`heads`、`layers`、`batch`、`epochs`、`learningRate`、`seed` を変更できる。設定、語彙、学習ログとモデルをチェックポイントディレクトリに保存する。

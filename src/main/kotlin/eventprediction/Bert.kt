@@ -28,7 +28,6 @@ internal const val CLS = "[CLS]"
 internal const val SEP = "[SEP]"
 private const val PAD = "[PAD]"
 private const val UNK = "[UNK]"
-private const val ENGINE = "PyTorch"
 
 internal data class BertSettings(
     val length: Int = 32,
@@ -161,8 +160,9 @@ private fun encodeBatch(
 private fun openModel(
     settings: BertSettings,
     size: Int,
+    device: Device,
 ): Model =
-    Model.newInstance("bert", Device.cpu(), ENGINE).apply {
+    Model.newInstance("bert", device, ENGINE).apply {
         block = MaskedBert(settings, size)
     }
 
@@ -188,13 +188,15 @@ internal fun trainBert(
     val ids = words.withIndex().associate { it.value to it.index }
     val random = Random(settings.seed)
     Files.createDirectories(checkpoint)
+    val device = computeDevice()
+    println("BERT training device: $device")
     Engine.getEngine(ENGINE).setRandomSeed(settings.seed.toInt())
     val loss = Loss.softmaxCrossEntropyLoss()
     val config =
         DefaultTrainingConfig(loss)
-            .optDevices(arrayOf(Device.cpu()))
+            .optDevices(arrayOf(device))
             .optOptimizer(Optimizer.adam().optLearningRateTracker(Tracker.fixed(settings.learningRate)).build())
-    openModel(settings, words.size).use { model ->
+    openModel(settings, words.size, device).use { model ->
         model.newTrainer(config).use { trainer ->
             val shape = Shape(settings.batch.toLong(), settings.length.toLong())
             trainer.initialize(shape, shape, shape, Shape(settings.batch.toLong(), 1))
@@ -241,7 +243,7 @@ internal class BertPredictor(
     val words: List<String> = Files.readAllLines(checkpoint.resolve("vocabulary.txt")).map(::decode)
     private val ids = words.withIndex().associate { it.value to it.index }
     private val model =
-        openModel(settings, words.size).also {
+        openModel(settings, words.size, computeDevice()).also {
             try {
                 it.load(checkpoint, "bert")
             } catch (exception: Exception) {

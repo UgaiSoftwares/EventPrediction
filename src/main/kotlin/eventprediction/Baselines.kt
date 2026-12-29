@@ -1,6 +1,5 @@
 package eventprediction
 
-import ai.djl.Device
 import ai.djl.Model
 import ai.djl.ndarray.NDList
 import ai.djl.ndarray.types.Shape
@@ -200,6 +199,7 @@ private fun densePredictions(
     seed: Long,
 ): Map<LinkQuery, FloatArray> {
     val predictions = mutableMapOf<LinkQuery, FloatArray>()
+    val device = computeDevice()
     for (missingHead in listOf(true, false)) {
         val selected = queries.filter { it.missingHead == missingHead }.distinct()
         if (selected.isEmpty()) continue
@@ -215,9 +215,9 @@ private fun densePredictions(
         val loss = Loss.l2Loss()
         val config =
             DefaultTrainingConfig(loss)
-                .optDevices(arrayOf(Device.cpu()))
+                .optDevices(arrayOf(device))
                 .optOptimizer(Optimizer.adam().optLearningRateTracker(Tracker.fixed(0.001f)).build())
-        Model.newInstance("walk-link", Device.cpu(), "PyTorch").use { model ->
+        Model.newInstance("walk-link", device, ENGINE).use { model ->
             model.block = modelBlock
             model.newTrainer(config).use { trainer ->
                 val random = Random(seed)

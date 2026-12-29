@@ -60,29 +60,36 @@ internal fun runExperiment(
     require(runs > 0)
     Files.createDirectories(output)
     val all = mutableListOf<Double>()
+    val trainingTimes = mutableListOf<Double>()
+    val totalTimes = mutableListOf<Double>()
     Files
         .newBufferedWriter(
             output.resolve("results.tsv"),
             java.nio.file.StandardOpenOption.CREATE_NEW,
             java.nio.file.StandardOpenOption.WRITE,
         ).use { log ->
-            log.appendLine("seed\tseconds\t$HITS_HEADER")
+            log.appendLine("seed\ttrain_seconds\tend_to_end_seconds\t$HITS_HEADER")
             repeat(runs) { offset ->
                 val config = settings.copy(seed = settings.seed + offset)
                 val checkpoint = output.resolve("seed-${config.seed}")
                 val prediction = checkpoint.resolve("predictions.tsv")
                 var metrics: List<Hits>
+                var trainingSeconds: Double
                 val duration =
                     measureTime {
-                        trainBert(corpus.resolve("train.tsv"), checkpoint, config)
+                        trainingSeconds =
+                            measureTime { trainBert(corpus.resolve("train.tsv"), checkpoint, config) }.inWholeMilliseconds / 1000.0
                         predictBert(checkpoint, corpus, prediction)
                         val vocabulary = Files.readAllLines(checkpoint.resolve("vocabulary.txt")).map(::decode).toSet()
                         metrics = evaluate(corpus.resolve("truth.tsv"), prediction, vocabulary)
                     }
-                for (hits in metrics) log.appendLine("${config.seed}\t${duration.inWholeMilliseconds / 1000.0}\t${hits.row()}")
+                val totalSeconds = duration.inWholeMilliseconds / 1000.0
+                for (hits in metrics) log.appendLine("${config.seed}\t$trainingSeconds\t$totalSeconds\t${hits.row()}")
+                trainingTimes.add(trainingSeconds)
+                totalTimes.add(totalSeconds)
                 log.flush()
                 all.add(metrics.first().rate)
             }
-            log.appendLine("mean\t\tall\t\t\t\t\t${all.average()}")
+            log.appendLine("mean\t${trainingTimes.average()}\t${totalTimes.average()}\tall\t\t\t\t\t${all.average()}")
         }
 }

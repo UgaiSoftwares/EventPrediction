@@ -37,7 +37,7 @@ build/install/EventPrediction/bin/EventPrediction train corpus/train.tsv checkpo
 build/install/EventPrediction/bin/EventPrediction fill checkpoint 'ACTION:walk' 'REL:mainObject' '[MASK]'
 ```
 
-DJL の BERT エンコーダーと PyTorch CPU エンジンを使用する。初回に対応するネイティブライブラリを DJL が取得する場合がある。語彙は学習 Walk の入力と正解のみから構築する。任意の Java properties ファイルを第 4 引数に指定すると、`length`、`width`、`heads`、`layers`、`batch`、`epochs`、`learningRate`、`seed` を変更できる。設定、語彙、学習ログとモデルをチェックポイントディレクトリに保存する。
+DJL の BERT エンコーダーと PyTorch エンジンを使用する。既定の実行デバイスは CPU。初回に対応するネイティブライブラリを DJL が取得する場合がある。語彙は学習 Walk の入力と正解のみから構築する。任意の Java properties ファイルを第 4 引数に指定すると、`length`、`width`、`heads`、`layers`、`batch`、`epochs`、`learningRate`、`seed` を変更できる。設定、語彙、学習ログとモデルをチェックポイントディレクトリに保存する。
 
 ## 3 Walk による予測（#5）
 
@@ -56,7 +56,7 @@ OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction experiment c
 build/install/EventPrediction/bin/EventPrediction evaluate corpus/truth.tsv predictions.tsv checkpoint/vocabulary.txt
 ```
 
-`results.tsv` に各 seed の全体・行動・対象物の Hits@1 と所要時間、全体の 5 回平均を出力する。未知語や予測できなかった対象も分母に含まれる。
+`results.tsv` に各 seed の全体・行動・対象物の Hits@1、学習時間、推論・評価を含む時間と 5 回平均を出力する。未知語や予測できなかった対象も分母に含まれる。
 
 ## 比較実験（#7）
 
@@ -79,3 +79,30 @@ OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction baselines co
 | Skip-gram | 0.000 | 0.181 | 0.000 | 0.024 | 0.000 | 0.041 | 0.38 |
 
 BERT の学習は各回約 52〜53 秒（ログの作成・更新時刻から計測）。論文の元の分割、Walk 生成の条件、モデル構成の詳細は入手できておらず、上表の論文列は別条件の参照値。比較実装では OpenKE の代わりに Kotlin で TransE・ComplEx を学習し、CBOW・Skip-gram の予測器も DJL で構成した。
+
+## GPU での計測
+
+CUDA 対応の DJL PyTorch ネイティブライブラリを使用する。この環境では NVIDIA RTX 6000 Ada と PyTorch 2.5.1 / CUDA 12.4 の組み合わせを使用した。
+
+```sh
+CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
+  PYTORCH_VERSION=2.5.1 PYTORCH_FLAVOR=cu124 \
+  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-results
+```
+
+`gpu` はプロセスから見える最初の GPU を指す。`gpu:N` で可視 GPU の番号を指定できる。同じ指定は `train`、`fill`、`predict` と、`baselines` の DJL 全結合ネットワークにも適用される。要求した GPU が使えない場合はエラーを返す。
+
+`train_seconds` は学習データの読み込みからモデル保存までの実時間。`end_to_end_seconds` は推論と Hits@1 の評価も含む。
+
+同じ 50,000 件のマスク済み学習 Walk（3 epoch、バッチ 64）を RTX 6000 Ada 1 枚で学習した。
+
+| seed | 学習（秒） | 推論・評価込み（秒） |
+| ---: | ---: | ---: |
+| 42 | 22.129 | 22.327 |
+| 43 | 17.357 | 17.497 |
+| 44 | 16.985 | 17.121 |
+| 45 | 16.759 | 16.890 |
+| 46 | 16.837 | 16.964 |
+| 平均 | 18.013 | 18.160 |
+
+最初の試行は同じ JVM での CUDA 初期化を含む。既定設定の GPU 上での平均 Hits@1 は 0.280（評価対象 83 件）。

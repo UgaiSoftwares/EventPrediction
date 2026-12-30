@@ -26,8 +26,8 @@ import kotlin.random.Random
 
 internal const val CLS = "[CLS]"
 internal const val SEP = "[SEP]"
-private const val PAD = "[PAD]"
-private const val UNK = "[UNK]"
+internal const val PAD = "[PAD]"
+internal const val UNK = "[UNK]"
 
 internal data class BertSettings(
     val length: Int = 32,
@@ -129,7 +129,7 @@ private data class Example(
 private fun vocabulary(examples: List<Example>): List<String> =
     listOf(PAD, UNK, MASK, CLS, SEP) + examples.flatMap { it.tokens + it.label }.toSortedSet().minus(setOf(PAD, UNK, MASK, CLS, SEP))
 
-private fun encodeBatch(
+internal fun encodeBatch(
     manager: NDManager,
     sequences: List<List<String>>,
     positions: LongArray,
@@ -157,7 +157,7 @@ private fun encodeBatch(
     )
 }
 
-private fun openModel(
+internal fun openModel(
     settings: BertSettings,
     size: Int,
     device: Device,
@@ -239,7 +239,7 @@ internal fun trainBert(
     }
 }
 
-private fun saveCheckpoint(
+internal fun saveCheckpoint(
     model: Model,
     checkpoint: Path,
     words: List<String>,

@@ -45,6 +45,29 @@ fun main(args: Array<String>) {
                 )
             }
 
+            "prepare-groups" -> {
+                require(args.size in 4..7) { "Usage: prepare-groups DATASET_ROOT SPLIT.tsv GROUPS.tsv [SEED [DEPTH [WALKS]]]" }
+                prepareGroupedTraining(
+                    Path.of(args[1]),
+                    Path.of(args[2]),
+                    Path.of(args[3]),
+                    args.getOrNull(4)?.toLong() ?: 42L,
+                    args.getOrNull(5)?.toInt() ?: 4,
+                    args.getOrNull(6)?.toInt() ?: 100,
+                )
+            }
+
+            "train-groups" -> {
+                require(args.size in 5..6) { "Usage: train-groups GROUPS.tsv CHECKPOINT_DIR OBJECTIVE SETTINGS.properties [SEED]" }
+                val settings = BertSettings.read(Path.of(args[4]))
+                trainGroupedBert(
+                    Path.of(args[1]),
+                    Path.of(args[2]),
+                    settings.copy(seed = args.getOrNull(5)?.toLong() ?: settings.seed),
+                    GroupObjective.parse(args[3]),
+                )
+            }
+
             "train" -> {
                 require(args.size in 3..5) { "Usage: train TRAIN.tsv CHECKPOINT_DIR [SETTINGS.properties [SNAPSHOT_EPOCHS]]" }
                 val settings = args.getOrNull(3)?.let { BertSettings.read(Path.of(it)) } ?: BertSettings()

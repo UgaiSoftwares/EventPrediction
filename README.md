@@ -490,3 +490,42 @@ OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction skip-gram co
 | 8 | 0.576 | 0.665 | 0.493 | 239/415 | 172.45 |
 
 深さ 8 では同じマスク率でも Walk あたりのマスク位置が増え、教師ラベル数と更新回数が変わった。推論入力は全条件でバイト単位で同一。
+
+## 複数 Walk をまとめて学習する試作
+
+学習用グラフだけを使い、同じ対象ノード ID を含む最大 5 個の異なる Walk 入力を 1 グループにした。グループ内では全 Walk の該当ノードをすべてマスクする。対象ノードはグラフ内で順番を乱数で決め、繰り返し使用する。各グラフから 100 グループを作成した。この試作ではグループごとに 1 ノードを隠す。
+
+比較した損失は、同種候補で正規化した正解ラベル確率の負の対数を Walk 間で平均する `walk-mean` と、同じ確率を Walk 間で平均してから負の対数を取る `probability-mean`。どちらもグループごとの損失を平均して更新した。幅 256・6 層、8 epoch、学習率 0.0005、Walk 深さ 4。1 バッチは最大 12 グループで、同じ seed なら双方の入力順は同じ。推論は、既存の評価コーパスの最大 5 Walk を個別に推論し、候補確率を平均した。
+
+検証の学習データは 8,000 グループ・39,818 Walk 入力。1 seed ごとの評価対象は 75 件。
+
+| 損失 | 42 | 43 | 平均 Hits@1 | 正解 / 対象 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 既存の単独 Walk 学習 | 0.547 | 0.547 | 0.547 | 82/150 |
+| walk-mean | 0.467 | 0.467 | 0.467 | 70/150 |
+| probability-mean | 0.360 | 0.507 | 0.433 | 65/150 |
+
+最終評価の学習データは 10,000 グループ・49,818 Walk 入力。1 seed ごとの評価対象は 83 件。
+
+| 損失 | 42 | 43 | 44 | 平均 Hits@1 | 正解 / 対象 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 既存の単独 Walk 学習 | 0.639 | 0.639 | 0.639 | 0.639 | 159/249 |
+| walk-mean | 0.470 | 0.410 | 0.470 | 0.450 | 112/249 |
+| probability-mean | 0.422 | 0.446 | 0.398 | 0.422 | 105/249 |
+
+最終評価の内訳。
+
+| 損失 | 行動 Hits@1 | 対象物 Hits@1 | 平均 GPU 学習（秒） |
+| --- | ---: | ---: | ---: |
+| walk-mean | 0.550 | 0.357 | 137.76 |
+| probability-mean | 0.542 | 0.310 | 138.40 |
+
+両損失の差は同一グループ入力での比較。既存の単独 Walk 学習との差には、グループ化に伴う対象の抽出と更新回数の違いも含まれる。試作は専用コマンドで実行できる。
+
+```sh
+app=build/install/EventPrediction/bin/EventPrediction
+"$app" prepare-groups /path/to/KGRC-RDF split.tsv groups.tsv 42 4 100
+"$app" train-groups groups.tsv grouped-checkpoint probability-mean config/bert-gpu-extended-size.properties 42
+"$app" predict grouped-checkpoint corpus predictions.tsv
+"$app" evaluate corpus/truth.tsv predictions.tsv grouped-checkpoint/vocabulary.txt
+```

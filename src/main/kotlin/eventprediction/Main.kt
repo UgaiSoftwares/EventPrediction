@@ -156,7 +156,7 @@ fun main(args: Array<String>) {
 
             "transe", "complex" -> {
                 val command = args[0]
-                require(args.size in 3..6) { "Usage: $command CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [SEED [RUNS]]]" }
+                require(args.size in 3..7) { "Usage: $command CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [SEED [RUNS [WALKS]]]]" }
                 val settings = args.getOrNull(3)?.let { EmbeddingSettings.read(Path.of(it)) } ?: EmbeddingSettings()
                 val method = if (command == "transe") "TransE" else "ComplEx"
                 runBaselines(
@@ -166,12 +166,13 @@ fun main(args: Array<String>) {
                     args.getOrNull(5)?.toInt() ?: 5,
                     settings,
                     method,
+                    maxWalks = args.getOrNull(6)?.toInt() ?: 1,
                 )
             }
 
             "cbow", "skip-gram" -> {
                 val command = args[0]
-                require(args.size in 3..6) { "Usage: $command CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [SEED [RUNS]]]" }
+                require(args.size in 3..7) { "Usage: $command CORPUS_DIR OUTPUT_DIR [SETTINGS.properties [SEED [RUNS [WALKS]]]]" }
                 val settings = args.getOrNull(3)?.let { WalkEmbeddingSettings.read(Path.of(it)) } ?: WalkEmbeddingSettings()
                 runBaselines(
                     Path.of(args[1]),
@@ -180,12 +181,19 @@ fun main(args: Array<String>) {
                     args.getOrNull(5)?.toInt() ?: 5,
                     embeddingMethod = if (command == "cbow") "CBOW" else "Skip-gram",
                     walkEmbeddingSettings = settings,
+                    maxWalks = args.getOrNull(6)?.toInt() ?: 1,
                 )
             }
 
             "baselines" -> {
-                require(args.size in 3..5) { "Usage: baselines CORPUS_DIR OUTPUT_DIR [SEED [RUNS]]" }
-                runBaselines(Path.of(args[1]), Path.of(args[2]), args.getOrNull(3)?.toLong() ?: 42L, args.getOrNull(4)?.toInt() ?: 5)
+                require(args.size in 3..6) { "Usage: baselines CORPUS_DIR OUTPUT_DIR [SEED [RUNS [WALKS]]]" }
+                runBaselines(
+                    Path.of(args[1]),
+                    Path.of(args[2]),
+                    args.getOrNull(3)?.toLong() ?: 42L,
+                    args.getOrNull(4)?.toInt() ?: 5,
+                    maxWalks = args.getOrNull(5)?.toInt() ?: 1,
+                )
             }
 
             else -> {

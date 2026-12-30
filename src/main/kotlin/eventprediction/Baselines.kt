@@ -297,8 +297,10 @@ internal fun runBaselines(
     settings: EmbeddingSettings = EmbeddingSettings(),
     embeddingMethod: String? = null,
     walkEmbeddingSettings: WalkEmbeddingSettings = WalkEmbeddingSettings(),
+    maxWalks: Int = 1,
 ) {
     require(runs > 0)
+    require(maxWalks == 1 || maxWalks == PredictionMode.INDEPENDENT.walks) { "WALKS must be 1 or 5" }
     require(embeddingMethod == null || embeddingMethod in setOf("TransE", "ComplEx", "CBOW", "Skip-gram"))
     require((embeddingMethod != null && embeddingMethod != "ComplEx") || settings.dimension % 2 == 0) {
         "ComplEx dimension must be even (real and imaginary parts)"
@@ -313,7 +315,22 @@ internal fun runBaselines(
     require(links.isNotEmpty()) { "No training links found" }
     val targets = readTargets(corpus.resolve("targets.tsv"))
     val walks = readEvaluationWalks(corpus.resolve("evaluation.tsv"))
-    val queries = targets.associateWith { findQuery(it, walks[it.graph].orEmpty(), ids) }
+    val queries =
+        targets.associateWith { target ->
+            val contexts = walks[target.graph].orEmpty()
+            if (maxWalks == 1) {
+                listOfNotNull(findQuery(target, contexts, ids))
+            } else {
+                contexts
+                    .asSequence()
+                    .filter { target.node in it.ids }
+                    .distinct()
+                    .take(maxWalks)
+                    .mapNotNull { findQuery(target, listOf(it), ids) }
+                    .toList()
+            }
+        }
+    val uniqueQueries = queries.values.flatten().distinct()
     val candidates = NodeKind.entries.associateWith { kind -> words.indices.filter { words[it].startsWith("${kind.name}:") } }
     val methods = if (embeddingMethod == null) listOf("TransE", "ComplEx", "CBOW", "Skip-gram") else listOf(embeddingMethod)
     val rates = methods.associateWith { mutableListOf<Double>() }
@@ -333,12 +350,24 @@ internal fun runBaselines(
                         } else {
                             val embeddings = wordEmbeddings(encodedWalks, words.size, method == "CBOW", random, walkEmbeddingSettings)
                             val estimates =
-                                densePredictions(links, embeddings, queries.values.filterNotNull(), runSeed, walkEmbeddingSettings)
+                                densePredictions(links, embeddings, uniqueQueries, runSeed, walkEmbeddingSettings)
                             scorer = { query, candidate -> dot(estimates.getValue(query), embeddings[candidate]) }
                         }
                         Files.newBufferedWriter(path).use { predictions ->
-                            for ((target, query) in queries) {
-                                val prediction = query?.let { q -> candidates.getValue(target.kind).maxByOrNull { scorer(q, it) } }
+                            for ((target, targetQueries) in queries) {
+                                val labels = candidates.getValue(target.kind)
+                                val prediction =
+                                    if (targetQueries.size <= 1) {
+                                        targetQueries.firstOrNull()?.let { query -> labels.maxByOrNull { scorer(query, it) } }
+                                    } else {
+                                        val scores =
+                                            targetQueries.map { query ->
+                                                FloatArray(words.size).also { row ->
+                                                    for (label in labels) row[label] = scorer(query, label)
+                                                }
+                                            }
+                                        meanProbabilityPrediction(scores, labels)
+                                    }
                                 predictions
                                     .appendLine("${target.graph}\t${target.node}\t${prediction?.let { encode(words[it]) }.orEmpty()}")
                             }

@@ -45,6 +45,17 @@ TransE の検証 1 位は元の評価で 0.118 だったため、表には初期
 
 全 706 グラフをシナリオ単位で 2 分割し、同じ欠損 2,897 件を評価した別実験では、部分グラフが **0.777**、BERT は参照 CLI が **0.393**、最大 10 Walk の試作が **0.399** でした。[全件評価の記録](EXPERIMENTS.md#公開データ全件での-bert-評価)
 
+### 埋め込みベースの手法で最大 5 本の Walk を利用
+
+探索後のベストスコア表と同じ設定・評価分割（行動 40 件、オブジェクト 43 件）を使い、CPU で seed 42〜46 の Hits@1 を比較しました。従来方式では最初にスコア化できる 1 本を使います。試作では、欠損ノードを含む重複のない Walk を生成順に最大 5 本選びます。各 Walk で最初に見つかったスコア化可能な隣接リンクを使い、予測対象と同じ種別の候補内で softmax を取り、Walk 間で確率を平均します。
+
+| 手法 | 全体（1 本） | 行動（1 本） | オブジェクト（1 本） | 全体（最大 5 本） | 行動（最大 5 本） | オブジェクト（最大 5 本） |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| TransE | 0.135 | 0.220 | 0.056 | 0.173 | 0.275 | 0.079 |
+| ComplEx | 0.157 | 0.265 | 0.056 | 0.193 | 0.330 | 0.065 |
+| CBOW | 0.157 | 0.325 | 0.000 | 0.157 | 0.325 | 0.000 |
+| Skip-gram | 0.181 | 0.365 | 0.009 | 0.181 | 0.375 | 0.000 |
+
 ## CLI の使い方
 
 JDK 21 を用意し、[KGRC4SI-RDF 5.0.0](https://github.com/KnowledgeGraphJapan/KGRC-RDF/tree/5.0.0) の `RDF` と `Program` ディレクトリを展開します。データは Shusaku Egami らの VirtualHome2KG データセットです。[CC BY 4.0 ライセンス](https://github.com/KnowledgeGraphJapan/KGRC-RDF/blob/5.0.0/LICENSE)
@@ -86,9 +97,10 @@ dataset=/path/to/KGRC-RDF
 "$app" complex corpus complex-results config/complex-validation-best.properties 42 5
 "$app" cbow corpus cbow-results config/cbow-validation-best.properties 42 5
 "$app" skip-gram corpus skip-gram-results config/skip-gram-validation-best.properties 42 5
+"$app" baselines corpus baseline-five-walk-results 42 5 5
 ```
 
-`subgraph-experiment` は欠損周辺の部分グラフを直接使い、末尾で半径、開始 seed、実行回数を指定します。`baselines` は 4 手法を既定設定で実行します。単独コマンドには設定ファイル、開始 seed、実行回数を指定できます。
+`subgraph-experiment` は欠損周辺の部分グラフを直接使い、末尾で半径、開始 seed、実行回数を指定します。`baselines` は 4 手法を既定設定で実行します。単独コマンドには設定ファイル、開始 seed、実行回数を指定できます。`baselines` と単独コマンドでは、実行回数の後に `5` を指定すると最大 5 本の Walk を使う推論を有効にできます。省略時は従来どおり最初にスコア化できる 1 本を使います。
 
 ### GPU と試作コマンド
 

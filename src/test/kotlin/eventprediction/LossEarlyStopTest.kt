@@ -2,10 +2,29 @@ package eventprediction
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class LossEarlyStopTest {
+    @get:Rule
+    val temporary = TemporaryFolder()
+
+    @Test
+    fun settingsEnableEarlyStopByDefaultAndKeepAnExplicitOptOut() {
+        val path = temporary.newFile().toPath()
+        val defaults = BertSettings.read(path)
+        assertEquals(2, defaults.earlyStopPatience)
+        assertEquals(0.001, defaults.earlyStopMinDelta, 0.0)
+        assertNotNull(defaults.earlyStop())
+
+        defaults.copy(earlyStopPatience = 0, earlyStopMinDelta = 0.0).write(path)
+        assertNull(BertSettings.read(path).earlyStop())
+    }
+
     @Test
     fun meaningfulImprovementResetsPatienceAndSmallImprovementStillSavesBest() {
         val monitor = LossEarlyStop(patience = 2, minDelta = 0.1)

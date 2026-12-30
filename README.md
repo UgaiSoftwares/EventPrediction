@@ -41,14 +41,14 @@ DJL の BERT エンコーダーと PyTorch エンジンを使用する。参照�
 
 ### EarlyStop
 
-`train`、`train-groups`、`experiment` では、設定ファイルに次の項目を追加すると、epoch ごとの平均学習損失を監視できる。
+`train`、`train-groups`、`experiment` では、既定で epoch ごとの平均学習損失を監視する。以下は既定値で、設定ファイルから変更できる。
 
 ```properties
 earlyStopPatience=2
 earlyStopMinDelta=0.001
 ```
 
-損失が最後に改善と判定した値から `earlyStopMinDelta` を超えて減らない epoch が `earlyStopPatience` 回続くと、学習を終了する。有効時は、改善判定のしきい値にかかわらず、最小の有限損失を記録した epoch のモデルを推論に使う。チェックポイントの `bert.properties` にその epoch を、`loss.tsv` に実行した全 epoch の損失を記録する。`earlyStopPatience=0`（既定）では指定した全 epoch を実行する。
+損失が最後に改善と判定した値から `earlyStopMinDelta` を超えて減らない epoch が `earlyStopPatience` 回続くと、学習を終了する。有効時は、改善判定のしきい値にかかわらず、最小の有限損失を記録した epoch のモデルを推論に使う。チェックポイントの `bert.properties` にその epoch を、`loss.tsv` に実行した全 epoch の損失を記録する。`earlyStopPatience=0` を指定すると全 epoch を実行する。EarlyStop を有効にする前の固定エポック実験を再現する場合も、この値を指定する。
 
 ## Walk による予測（#5）
 

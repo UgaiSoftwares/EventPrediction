@@ -38,8 +38,8 @@ internal data class BertSettings(
     val epochs: Int = 8,
     val learningRate: Float = 0.0005f,
     val seed: Long = 42,
-    val earlyStopPatience: Int = 0,
-    val earlyStopMinDelta: Double = 0.0,
+    val earlyStopPatience: Int = 2,
+    val earlyStopMinDelta: Double = 0.001,
 ) {
     init {
         require(length >= 7 && width > 0 && heads > 0 && width % heads == 0 && layers > 0)
@@ -52,16 +52,10 @@ internal data class BertSettings(
     fun earlyStop(): LossEarlyStop? = if (earlyStopPatience == 0) null else LossEarlyStop(earlyStopPatience, earlyStopMinDelta)
 
     fun write(path: Path) {
-        val earlyStopSettings =
-            if (earlyStopPatience == 0 && earlyStopMinDelta == 0.0) {
-                ""
-            } else {
-                "earlyStopPatience=$earlyStopPatience\nearlyStopMinDelta=$earlyStopMinDelta\n"
-            }
         Files
             .writeString(
                 path,
-                "length=$length\nwidth=$width\nheads=$heads\nlayers=$layers\nbatch=$batch\nepochs=$epochs\nlearningRate=$learningRate\nseed=$seed\n$earlyStopSettings",
+                "length=$length\nwidth=$width\nheads=$heads\nlayers=$layers\nbatch=$batch\nepochs=$epochs\nlearningRate=$learningRate\nseed=$seed\nearlyStopPatience=$earlyStopPatience\nearlyStopMinDelta=$earlyStopMinDelta\n",
             )
     }
 

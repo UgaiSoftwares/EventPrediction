@@ -88,6 +88,31 @@ dataset=/path/to/KGRC-RDF
 
 単一のマスクを補う例は `"$app" fill checkpoint 'ACTION:walk' 'REL:mainObject' '[MASK]'` です。
 
+### PyTorch 2.16.0 を使う（Linux x86-64）
+
+DJL 0.41.0 に対応する JNI を、使用する公式 LibTorch 2.16.0 に対してビルドします。JDK 21 を `JAVA_HOME` に設定し、Git、CMake、C++ コンパイラを用意してください。JNI のビルド手順は [TUGraph PR #423](https://github.com/takanori-ugai/TUGraph/pull/423) に基づきます。
+
+```bash
+flavor=cpu                            # NVIDIA GPU では cu132
+curl -fL -o libtorch.zip "https://download.pytorch.org/libtorch/${flavor}/libtorch-shared-with-deps-2.16.0%2B${flavor}.zip"
+unzip -q libtorch.zip -d pytorch216
+libtorch="$PWD/pytorch216/libtorch"
+./scripts/build-pytorch-2.16-jni.sh "$flavor" "$libtorch"
+export PYTORCH_LIBRARY_PATH="$libtorch/lib"
+export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-DPYTORCH_VERSION=2.16.0 -DPYTORCH_FLAVOR=$flavor"
+export EVENT_PREDICTION_DEVICE=cpu   # NVIDIA GPU では gpu:0
+EVENT_PREDICTION_TEST_PYTORCH_VERSION=2.16.0 ./gradlew test --rerun --tests eventprediction.PyTorchRuntimeTest
+```
+
+GPU では、CUDA 13.2 と互換性のある NVIDIA ドライバーを用意し、JNI のビルド前に CUDA Toolkit の `nvcc` を `PATH` に追加してください。CUDA 13.1 Toolkit で JNI のビルドを確認しています。LibTorch に `libcudnn_ops.so.9` などの分割ライブラリが含まれていない場合は、PyTorch 2.16.0 に対応する NVIDIA の cuDNN 9.28.1.4 を取得し、スモークテストの前にそのライブラリディレクトリを `LD_LIBRARY_PATH` の先頭に追加します。
+
+```bash
+python3 -m pip install --no-deps --target "$PWD/pytorch216/cudnn" nvidia-cudnn-cu13==9.28.1.4
+export LD_LIBRARY_PATH="$PWD/pytorch216/cudnn/nvidia/cudnn/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
+
+テストは DJL がロードした PyTorch のバージョンを照合し、指定したデバイスで BERT を1エポック学習して保存・再読み込みします。同じ環境変数を設定したシェルから、上記の `train`、`predict`、`experiment` を実行できます。
+
 ### 部分グラフと埋め込みベースの比較手法
 
 ```sh

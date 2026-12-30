@@ -94,7 +94,7 @@ internal fun predictBert(
     }
 }
 
-private fun scoreWalks(
+internal fun scoreWalks(
     predictor: BertPredictor,
     contexts: List<Walk>,
     target: Target,
@@ -118,6 +118,14 @@ internal fun meanProbabilityPrediction(
     candidates: List<Int>,
 ): Int? {
     if (scores.isEmpty() || candidates.isEmpty()) return null
+    val totals = candidateProbabilityTotals(scores, candidates)
+    return candidates[totals.indices.maxBy { totals[it] }]
+}
+
+internal fun candidateProbabilityTotals(
+    scores: List<FloatArray>,
+    candidates: List<Int>,
+): DoubleArray {
     val totals = DoubleArray(candidates.size)
     for (row in scores) {
         val max = candidates.maxOf { row[it] }
@@ -125,7 +133,7 @@ internal fun meanProbabilityPrediction(
         val denominator = probabilities.sum()
         for (i in totals.indices) totals[i] += probabilities[i] / denominator
     }
-    return candidates[totals.indices.maxBy { totals[it] }]
+    return totals
 }
 
 internal fun majorityVote(votes: List<String>): String? {

@@ -96,6 +96,24 @@ fun main(args: Array<String>) {
                 predictBert(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), PredictionMode.parse(args.getOrNull(4)))
             }
 
+            "ettin-score" -> {
+                require(args.size in 5..6) { "Usage: ettin-score CHECKPOINT_DIR CORPUS_DIR ETTIN_DIR SCORES.tsv [SCHEMA.ttl]" }
+                scoreEttinCandidates(
+                    Path.of(args[1]),
+                    Path.of(args[2]),
+                    Path.of(args[3]),
+                    Path.of(args[4]),
+                    args.getOrNull(5)?.let { Path.of(it) },
+                )
+            }
+
+            "ettin-select" -> {
+                require(args.size == 5 && args[4] in setOf("fixed", "expanded")) {
+                    "Usage: ettin-select SCORES.tsv PREDICTIONS.tsv WEIGHT fixed|expanded"
+                }
+                selectEttinPrediction(Path.of(args[1]), Path.of(args[2]), args[3].toDouble(), args[4] == "expanded")
+            }
+
             "evaluate" -> {
                 require(args.size in 3..4) { "Usage: evaluate TRUTH.tsv PREDICTIONS.tsv [VOCABULARY.txt]" }
                 val vocabulary =

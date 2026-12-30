@@ -561,3 +561,27 @@ app=build/install/EventPrediction/bin/EventPrediction
 | 全 706 グラフ | 0.393（1139/2897） | 0.399（1157/2897） |
 
 最大 Walk 数を増やすと推論回数も増える。上記は試作の測定値で、通常の予測コマンドは先頭 5 Walk の確率平均を使う。
+
+## Ettin Encoder による候補の再順位付け
+
+事前学習済みの Ettin Encoder 32M を ONNX Runtime で実行し、参照 BERT の上位 10 候補を再順位付けした。評価用 Walk の可視辺だけから短い英語の説明を作り、Ettin のマスク位置で候補ラベルのサブトークン対数確率を平均した。この値に重みを掛け、BERT の対数確率に加えた。Ettin 自体は追加学習していない。出力は対象と同じ種別の候補から選ぶ。[Ettin Encoder 32M](https://huggingface.co/jhu-clsp/ettin-encoder-32m) · [使用した ONNX 配布版](https://huggingface.co/onnx-community/ettin-encoder-32m-ONNX/tree/37b0e13e959679e9bd8a5cf4b7b49eda17cd5042)
+
+比較は候補を BERT 上位 10 件に固定する条件と、公開スキーマ `vh2kg_schema.ttl` の行動・対象物ラベルのうち BERT 学習語彙にない候補を加える条件で行った。個別シナリオの RDF や補助ファイルに含まれる正解は候補の追加に使わない。スキーマだけから加えた候補の BERT 側の事前確率は、ショートリスト最下位の半分とした。検証 3 seed で非ゼロの重み 0.05・0.1・0.25・0.5・1・2・4 を試し、両条件とも 0.25 を選んだ。
+
+| 設定 | 検証 Hits@1 | 最終全体 | 最終行動 | 最終対象物 |
+| --- | ---: | ---: | ---: | ---: |
+| 現行 BERT | 0.556 | 0.641 | 0.725 | 0.563 |
+| Ettin・上位 10 に固定 | 0.587 | 0.588 | 0.610 | 0.567 |
+| Ettin・スキーマ候補を追加 | 0.587 | 0.588 | 0.610 | 0.567 |
+
+最終評価は元の 20 グラフの 83 対象を各 5 seed で測定した。候補集合の正解包含率は検証で 191/225 から 197/225 に上がり、最終評価では 384/415 のままだった。追加候補が最終評価で正解した件数は 0。試作は全体・行動の精度を下げたため、参照設定には採用していない。学習データで最頻の行動 `walk` を返す基準は、元の評価で 15/40（0.375）、全 706 グラフで 656/1,462（0.449）。
+
+再実行には、ONNX 配布版から同じリビジョンの `tokenizer.json`、`onnx/model.onnx`、`onnx/model.onnx_data` を取得して一つのディレクトリに置く。
+
+```sh
+app=build/install/EventPrediction/bin/EventPrediction
+"$app" ettin-score checkpoint corpus /path/to/ettin scores.tsv /path/to/vh2kg_schema.ttl
+"$app" ettin-select scores.tsv predictions.tsv 0.25 fixed
+"$app" ettin-select scores.tsv expanded-predictions.tsv 0.25 expanded
+"$app" evaluate corpus/truth.tsv predictions.tsv
+```

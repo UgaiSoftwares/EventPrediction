@@ -96,6 +96,21 @@ fun main(args: Array<String>) {
                 predictBert(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), PredictionMode.parse(args.getOrNull(4)))
             }
 
+            "subgraph-experiment" -> {
+                require(args.size in 5..8) {
+                    "Usage: subgraph-experiment DATASET_ROOT SPLIT.tsv CORPUS_DIR OUTPUT_DIR [HOPS [SEED [RUNS]]]"
+                }
+                runSubgraphExperiment(
+                    Path.of(args[1]),
+                    Path.of(args[2]),
+                    Path.of(args[3]),
+                    Path.of(args[4]),
+                    args.getOrNull(5)?.toInt() ?: 2,
+                    args.getOrNull(6)?.toLong() ?: 42L,
+                    args.getOrNull(7)?.toInt() ?: 5,
+                )
+            }
+
             "ettin-score" -> {
                 require(args.size in 5..6) { "Usage: ettin-score CHECKPOINT_DIR CORPUS_DIR ETTIN_DIR SCORES.tsv [SCHEMA.ttl]" }
                 scoreEttinCandidates(

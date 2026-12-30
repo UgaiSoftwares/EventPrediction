@@ -25,10 +25,10 @@ BERT の学習は各回約 52〜53 秒（ログの作成・更新時刻から計
 | 手法 | 全体 Hits@1 | 行動 Hits@1 | オブジェクト Hits@1 | 設定の概要 |
 | --- | ---: | ---: | ---: | --- |
 | BERT（参照 CLI） | 0.641 | 0.725 | 0.563 | 幅 256・6 層・4 attention heads・8 epoch・学習率 0.0005。学習・推論ともに深さ 4、位置単位マスク 20%。最大 5 Walk の候補確率を平均 |
-| Skip-gram | 0.181 | 0.365 | 0.009 | 200 次元、文脈窓は左右 4 トークン、全結合 2 層、隠れ幅 64。[設定](config/skip-gram-validation-best.properties) |
+| TransE | 0.135 | 0.220 | 0.056 | 初期設定の 200 次元、学習率 0.05、30 epoch、head・tail 各側で負例候補を 1 回抽出 |
 | ComplEx | 0.157 | 0.265 | 0.056 | 実部と虚部を合わせて 100 次元、学習率 0.05、90 epoch、head・tail 各側で負例候補を 1 回抽出。[設定](config/complex-validation-best.properties) |
 | CBOW | 0.157 | 0.325 | 0.000 | 200 次元、文脈窓は左右 1 トークン、全結合 32 層、隠れ幅 64。[設定](config/cbow-validation-best.properties) |
-| TransE | 0.135 | 0.220 | 0.056 | 初期設定の 200 次元、学習率 0.05、30 epoch、head・tail 各側で負例候補を 1 回抽出 |
+| Skip-gram | 0.181 | 0.365 | 0.009 | 200 次元、文脈窓は左右 4 トークン、全結合 2 層、隠れ幅 64。[設定](config/skip-gram-validation-best.properties) |
 
 TransE の検証 1 位は元の評価で 0.118 だったため、表には初期設定を載せています。[探索の詳細](EXPERIMENTS.md)
 

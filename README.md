@@ -529,3 +529,24 @@ app=build/install/EventPrediction/bin/EventPrediction
 "$app" predict grouped-checkpoint corpus predictions.tsv
 "$app" evaluate corpus/truth.tsv predictions.tsv grouped-checkpoint/vocabulary.txt
 ```
+
+## Walk の選択・集約方法の追加比較
+
+参照 BERT の重みと評価対象を固定し、16 通りを比較した。生成順・観測済みラベル数・文脈の多様性・同一入力の重複除去で Walk を選び、通常の確率平均、logit 平均、確率による重み付き平均を試した。重み付き平均では、各 Walk で同じ種別の候補を softmax で正規化し、その中の最大確率を Walk の重みにする。
+
+| 主な方式 | 検証 Hits@1（3 seed） |
+| --- | ---: |
+| 現行の先頭 5 Walk・確率平均 | 0.556 |
+| 先頭 10 Walk・確率平均 | 0.604 |
+| 先頭 20 Walk・確率平均 | 0.609 |
+| 多様な 10 Walk・確率平均 | 0.609 |
+| 先頭 10 Walk・信頼度で重み付け | 0.622 |
+
+検証で最良だった最大 10 Walk の重み付き平均を、元の 20 グラフ（5 seed）および全 706 グラフの 2 分割評価の既存チェックポイントで確認した。
+
+| 評価 | 現行 | 10 Walk・重み付き平均 |
+| --- | ---: | ---: |
+| 元の 20 グラフ | 0.641（266/415） | 0.651（270/415） |
+| 全 706 グラフ | 0.393（1139/2897） | 0.399（1157/2897） |
+
+最大 Walk 数を増やすと推論回数も増える。上記は試作の測定値で、通常の予測コマンドは先頭 5 Walk の確率平均を使う。

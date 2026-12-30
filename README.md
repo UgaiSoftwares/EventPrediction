@@ -1,85 +1,8 @@
 # EventPrediction
 
-## データの準備（#1）
+生活行動の RDF グラフから、欠損した行動ラベルと対象物ラベルを予測する Kotlin/JVM 実装です。提案手法と当初の実験条件は [論文](https://drive.google.com/file/d/1ygrqKWPUk0JP7yv18GhA2naDtNf_Gyx8/view?usp=sharing) を参照してください。パラメータ探索の設定、seed 別の測定値、追加実験の記録は [EXPERIMENTS.md](EXPERIMENTS.md) にまとめています。
 
-JDK 21 を用意し、[KGRC4SI-RDF 5.0.0](https://github.com/KnowledgeGraphJapan/KGRC-RDF/tree/5.0.0) の `RDF` と `Program` ディレクトリを展開する。データは Shusaku Egami らによる VirtualHome2KG データセットで、ライセンスは [CC BY 4.0](https://github.com/KnowledgeGraphJapan/KGRC-RDF/blob/5.0.0/LICENSE)。
-
-```sh
-./gradlew installDist
-build/install/EventPrediction/bin/EventPrediction split /path/to/KGRC-RDF split.tsv 42
-```
-
-既定は学習 100 件・評価 20 件。末尾に件数を指定して変更できる。`Program/<カテゴリ>/program/<scene>/<スクリプト>.txt` と RDF ファイル名を照合し、定義済みカテゴリを均等に巡回する。照合できないファイルは `Unknown` として記録する。公開タグにはシナリオ RDF が 706 件とカテゴリディレクトリが 12 件あり、論文の 704 件・7 カテゴリの抽出条件との差を実験記録に残す。
-
-同一シナリオ名のシーン・連番違いと同一 SHA-256 の RDF が分割をまたがないようにする。マニフェストには ID、カテゴリ、グループ、分割、相対パス、SHA-256、seed を保存する。CLI はカテゴリ別件数を標準出力に表示する。
-
-## アクション中心グラフへの変換（#2）
-
-```sh
-./gradlew installDist
-build/install/EventPrediction/bin/EventPrediction convert input.ttl graph.tsv
-```
-
-イベントノードは行動でラベル付けし、時系列の `nextEvent` と対象への辺を保持する。複数行動はソートした複合ラベルにし、行動が欠けているイベントは文脈ノードにする。対象はイベント直前の状態を採用し、直後に別状態へ移ったときはその状態への辺も追加する。状態の対応がない対象は元のオブジェクト ID を使う。TSV のノード行には内部 ID、種別、ラベル、元 RDF の識別子があり、後ろの 2 フィールドは Base64 URL 形式で格納する。
-
-## Walk と学習・評価コーパス（#3）
-
-```sh
-build/install/EventPrediction/bin/EventPrediction prepare /path/to/KGRC-RDF split.tsv corpus 42 4 100
-```
-
-jRDF2Vec 1.2 のトリプル索引を使用し、前後方向の隣接辺から Kotlin の seed 付き乱数で Walk を選ぶ。逆向き述語には `^` を付ける。同じ辺の直後の折り返しを除き、続行できなければ打ち切る。深さは辺数を指定する。マスク数は対象数の 20% を四捨五入し、対象がある場合は最低 1 件。学習時は対象を含む Walk ごとに 5 回抽出し、評価時はグラフ中の欠損対象を決めてから同一 ID の全出現をマスクする。設定と学習、評価入力、正解を別ファイルに保存する。
-
-## DJL で BERT を学習（#4）
-
-```sh
-build/install/EventPrediction/bin/EventPrediction train corpus/train.tsv checkpoint
-build/install/EventPrediction/bin/EventPrediction fill checkpoint 'ACTION:walk' 'REL:mainObject' '[MASK]'
-```
-
-DJL の BERT エンコーダーと PyTorch エンジンを使用する。参照設定は幅 256、6 層、attention head 4、系列長 32、バッチ 64、8 epoch、学習率 0.0005。コーパスは最大深さ 4 辺の Walk と位置単位 20% マスクを既定で使う。既定の実行デバイスは CPU。初回に対応するネイティブライブラリを DJL が取得する場合がある。語彙は学習 Walk の入力と正解のみから構築する。任意の Java properties ファイルを第 4 引数に指定すると、`length`、`width`、`heads`、`layers`、`batch`、`epochs`、`learningRate`、`seed` を変更できる。設定、語彙、学習ログとモデルをチェックポイントディレクトリに保存する。
-
-### EarlyStop
-
-`train`、`train-groups`、`experiment` では、既定で epoch ごとの平均学習損失を監視する。以下は既定値で、設定ファイルから変更できる。
-
-```properties
-earlyStopPatience=2
-earlyStopMinDelta=0.001
-```
-
-損失が最後に改善と判定した値から `earlyStopMinDelta` を超えて減らない epoch が `earlyStopPatience` 回続くと、学習を終了する。有効時は、改善判定のしきい値にかかわらず、最小の有限損失を記録した epoch のモデルを推論に使う。チェックポイントの `bert.properties` にその epoch を、`loss.tsv` に実行した全 epoch の損失を記録する。`earlyStopPatience=0` を指定すると全 epoch を実行する。EarlyStop を有効にする前の固定エポック実験を再現する場合も、この値を指定する。
-
-## Walk による予測（#5）
-
-```sh
-build/install/EventPrediction/bin/EventPrediction predict checkpoint corpus predictions.tsv
-```
-
-既定の `independent` は、欠損ノードを含む先頭の異なる Walk を最大 5 本選び、各 Walk を単独で BERT に入力する。対象の最初のマスク位置で、対象と同種の候補だけに softmax を適用し、Walk 間で確率を平均して最上位の候補を返す。5 本未満なら利用できる Walk を使い、0 本なら予測不能とする。
-
-論文の方式で再実行するには `predict checkpoint corpus predictions.tsv paper` を使う。`paper` は最大 3 Walk を連結し、各 Walk の最上位候補の多数決を取る。同票は先頭の票を優先する。`targets.tsv` はグラフ ID・ノード ID・種別のみを含み、予測コマンドは `truth.tsv` を読み込まない。
-
-## Hits@1 と再実行（#6）
-
-一つのマニフェストから `prepare` で生成したコーパスを使い回すと、各試行で同じ学習・評価分割と欠損位置を使える。以下は参照設定と seed 42〜46 で学習から評価まで実行する。論文の推論方式で比較するには、`experiment` の末尾に設定ファイル、実行回数、`paper` を指定する。
-
-```sh
-OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction experiment corpus experiment-results
-build/install/EventPrediction/bin/EventPrediction evaluate corpus/truth.tsv predictions.tsv checkpoint/vocabulary.txt
-```
-
-`results.tsv` に各 seed の全体・行動・対象物の Hits@1、学習時間、推論・評価を含む時間と 5 回平均を出力する。未知語や予測できなかった対象も分母に含まれる。
-
-## 比較実験（#7）
-
-```sh
-OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction baselines corpus baseline-results 42 5
-```
-
-同じ学習 Walk と評価対象を使い、TransE、ComplEx、CBOW、Skip-gram を評価する。TransE・ComplEx は Kotlin の負例サンプリングによる学習、CBOW・Skip-gram は Kotlin の単語埋め込みと DJL の head・tail 別 32 層全結合ネットワークを使う。TransE のスコアは二乗 L2 距離を使う。評価対象に隣接する最初の可視リンクをクエリとし、相手ノードと述語を学習で観測済みの場合に、学習語彙の同種候補を順位付けする。基準は BERT と同じ対象単位の Hits@1。結果は `comparison.tsv` に出力する。
-
-### KGRC4SI-RDF 5.0.0 での結果
+## KGRC4SI-RDF 5.0.0 での結果
 
 分割 seed とコーパス seed はともに 42、Walk の深さは 4、BERT の学習 seed は 42〜46、各 3 epoch。分割マニフェストの SHA-256 は `85533b9d7db4d7b7b111dd0ce571b99e66f5dbb208ecdd19c07522cdf4403a87`。評価対象は行動 40 件・対象物 43 件。CPU 上で BERT を学習し、比較手法も同じ対象で各 5 回評価した。
 
@@ -93,530 +16,78 @@ OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction baselines co
 
 BERT の学習は各回約 52〜53 秒（ログの作成・更新時刻から計測）。論文の元の分割、Walk 生成の条件、モデル構成の詳細は入手できておらず、上表の論文列は別条件の参照値。比較実装では OpenKE の代わりに Kotlin で TransE・ComplEx を学習し、CBOW・Skip-gram の予測器も DJL で構成した。
 
-## GPU での計測
+## 探索後のベストスコア
 
-CUDA 対応の DJL PyTorch ネイティブライブラリを使用する。この環境では NVIDIA RTX 6000 Ada と PyTorch 2.5.1 / CUDA 12.4 の組み合わせを使用した。
+初期評価と同じ学習 100 グラフ・評価 20 グラフの 83 対象を使用し、seed 42〜46 の平均 Hits@1 を記載しています。探索で選んだ設定が識別用の検証分割で上回っても、この表では元の評価分割で実際に得たスコアを使っています。
 
-```sh
-CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
-  PYTORCH_VERSION=2.5.1 PYTORCH_FLAVOR=cu124 \
-  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-results
-```
+| 手法 | Hits@1 | 設定の概要 |
+| --- | ---: | --- |
+| 部分グラフ | **0.778** | 欠損ノードの周囲 2 辺、最大 24 ノード。関係種別と向きを保持し、幅 64・12 epoch・Adam 学習率 0.001 で学習 |
+| BERT（推論の試作） | **0.651** | 参照 BERT で最大 10 Walk を個別に推論し、各 Walk の最大候補確率を重みにして集約 |
+| BERT（参照 CLI） | 0.641 | 幅 256・6 層・4 attention heads・8 epoch・学習率 0.0005。学習・推論ともに深さ 4、位置単位マスク 20%。最大 5 Walk の候補確率を平均 |
+| Skip-gram | 0.181 | 200 次元、文脈窓は左右 4 トークン、全結合 2 層、隠れ幅 64。[設定](config/skip-gram-validation-best.properties) |
+| ComplEx | 0.157 | 実部と虚部を合わせて 100 次元、学習率 0.05、90 epoch、head・tail 各側で負例候補を 1 回抽出。[設定](config/complex-validation-best.properties) |
+| CBOW | 0.157 | 200 次元、文脈窓は左右 1 トークン、全結合 32 層、隠れ幅 64。[設定](config/cbow-validation-best.properties) |
+| TransE | 0.135 | 初期設定の 200 次元、学習率 0.05、30 epoch、head・tail 各側で負例候補を 1 回抽出 |
 
-`gpu` はプロセスから見える最初の GPU を指す。`gpu:N` で可視 GPU の番号を指定できる。同じ指定は `train`、`fill`、`predict` と、`baselines` の DJL 全結合ネットワークにも適用される。要求した GPU が使えない場合はエラーを返す。
+BERT の最大 10 Walk は試作の測定値です。通常の `predict` は最大 5 Walk を使います。TransE の検証 1 位は元の評価で 0.118 だったため、表には初期設定を載せています。[探索の詳細](EXPERIMENTS.md)
 
-`train_seconds` は学習データの読み込みからモデル保存までの実時間。`end_to_end_seconds` は推論と Hits@1 の評価も含む。
+全 706 グラフをシナリオ単位で 2 分割し、同じ欠損 2,897 件を評価した別実験では、部分グラフが **0.777**、BERT は参照 CLI が **0.393**、最大 10 Walk の試作が **0.399** でした。[全件評価の記録](EXPERIMENTS.md#公開データ全件での-bert-評価)
 
-当時の初期設定（幅 32、2 層、学習率 0.001、3 epoch、バッチ 64）で、同じ 50,000 件のマスク済み学習 Walkを RTX 6000 Ada 1 枚で学習した。
+## CLI の使い方
 
-| seed | 学習（秒） | 推論・評価込み（秒） |
-| ---: | ---: | ---: |
-| 42 | 22.129 | 22.327 |
-| 43 | 17.357 | 17.497 |
-| 44 | 16.985 | 17.121 |
-| 45 | 16.759 | 16.890 |
-| 46 | 16.837 | 16.964 |
-| 平均 | 18.013 | 18.160 |
+JDK 21 を用意し、[KGRC4SI-RDF 5.0.0](https://github.com/KnowledgeGraphJapan/KGRC-RDF/tree/5.0.0) の `RDF` と `Program` ディレクトリを展開します。データは Shusaku Egami らの VirtualHome2KG データセットです。[CC BY 4.0 ライセンス](https://github.com/KnowledgeGraphJapan/KGRC-RDF/blob/5.0.0/LICENSE)
 
-最初の試行は同じ JVM での CUDA 初期化を含む。初期設定の GPU 上での平均 Hits@1 は 0.280（評価対象 83 件）。
-
-## GPU でのハイパーパラメータ探索
-
-元の学習 100 グラフをシナリオ単位で学習 80・検証 20 に分けた。元の評価 20 グラフは設定の選定に使わず、採用設定を学習 100 グラフで再学習した後に評価した。探索コーパスは seed 42、最大深さ 4 辺、グラフ当たり 100 Walk。検証対象は 75 件。論文では Walk 数が指定されているが、深さは記載されていない。
-
-| 埋め込み幅 | 層 | epoch | 学習率 | 検証 Hits@1 (42) | 43 | 44 | 3 回平均 |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 32 | 2 | 3 | 0.001 | 0.347 | 0.360 | 0.373 | 0.360 |
-| 32 | 2 | 10 | 0.001 | 0.440 | | | |
-| 32 | 2 | 10 | 0.0005 | 0.387 | | | |
-| 64 | 2 | 8 | 0.001 | 0.453 | | | |
-| 64 | 2 | 8 | 0.002 | 0.493 | 0.480 | 0.493 | 0.489 |
-| **64** | **3** | **8** | **0.001** | **0.467** | **0.507** | **0.493** | **0.489** |
-
-seed 42 の上位 2 構成と既定設定を seed 43・44 で追加評価した。上位 2 構成は 3 回の合計で 110/225 件の正解となったため、事前に指定した構成名の辞書順により、3 層の構成を採用した。ヘッド数は 4、バッチサイズは 64 で固定した。
-
-検証用には元の学習マニフェストから以下のグループを移した。再作成したマニフェストの SHA-256 は `da86424a23c502a9b70d695ad4b180c9612029e0a6ae10e0ffc15949749366b3`。
-
-```text
-Clean_fridge
-Clean_sofa
-Drink_alcohol
-Fall_while_standing_quietly
-Get_out_of_bed
-Hand_washing
-LegOpp
-Put_away_groceries_from_fridge
-Read_textbook
-Workout
-Write_notes
-```
-
-採用設定で元のコーパスを評価するコマンドは以下のとおり。
-
-```sh
-CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
-  PYTORCH_VERSION=2.5.1 PYTORCH_FLAVOR=cu124 \
-  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-tuned-results config/bert-gpu-tuned.properties 5 paper
-```
-
-深さ 4 辺での最終評価では、83 対象に対して次の Hits@1 を得た。
-
-| 設定 | 42 | 43 | 44 | 45 | 46 | 平均 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| GPU 既定 | 0.289 | 0.265 | 0.277 | 0.289 | 0.277 | 0.280 |
-| 幅・層・学習率・epoch の探索後 | 0.386 | 0.398 | 0.434 | 0.446 | 0.386 | 0.410 |
-
-深さとエポック数を比較する場合は、`prepare` の深さ引数で検証コーパスを作り直す。以下の例では設定ファイルで `epochs=12` とし、同一の学習中に 3・5・8 epoch 時点のモデルを保存する。12 epoch 時点のモデルはチェックポイントディレクトリ直下に保存される。
-
-```sh
-build/install/EventPrediction/bin/EventPrediction train corpus/train.tsv checkpoint sweep.properties 3,5,8
-```
-
-### Walk の最大深さとエポック数の追加探索
-
-埋め込み幅 64・3 層・学習率 0.001 に固定し、最大深さ 2、3、4、6 辺とエポック数 3、5、8、12 を組み合わせた。各深さで同じ 75 件をマスクし、モデルの入力長上限は 32 トークンのままにした。各 Walk は上限に収まるよう対象位置の前後で切り詰める。以下は seed 42 での検証 Hits@1。
-
-| 最大深さ | 3 epoch | 5 epoch | 8 epoch | 12 epoch |
-| ---: | ---: | ---: | ---: | ---: |
-| 2 | 0.387 | 0.413 | 0.493 | 0.507 |
-| 3 | 0.387 | 0.453 | 0.480 | 0.480 |
-| 4 | 0.373 | 0.480 | 0.467 | 0.520 |
-| 6 | 0.400 | 0.507 | 0.493 | 0.520 |
-
-| 最大深さ | epoch | seed 42 | 43 | 44 | 検証平均 Hits@1 |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 4 | 12 | 0.520 | 0.467 | 0.507 | 0.498 |
-| 6 | 12 | 0.520 | 0.400 | 0.400 | 0.440 |
-
-検証 3 回の平均で深さ 4 辺・12 epoch を選んだ。比較対象の深さ 4 辺・8 epoch は 0.489。深さ 4 辺で生成した元の学習・評価コーパスを再使用する。
-
-```sh
-CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
-  PYTORCH_VERSION=2.5.1 PYTORCH_FLAVOR=cu124 \
-  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-depth-epoch-results config/bert-gpu-depth-epoch.properties 5 paper
-```
-
-元の評価 20 グラフ（83 対象）での最終結果。各 seed を専用の JVM で実行したため、各回の学習時間には CUDA 初期化とモデル保存を含む。
-
-| seed | Hits@1 | 学習（秒） | 推論・評価込み（秒） |
-| ---: | ---: | ---: | ---: |
-| 42 | 0.434 | 106.64 | 106.85 |
-| 43 | 0.446 | 105.82 | 106.03 |
-| 44 | 0.361 | 103.49 | 103.70 |
-| 45 | 0.434 | 105.65 | 105.85 |
-| 46 | 0.373 | 105.98 | 106.19 |
-| 平均 | 0.410 | 105.52 | 105.72 |
-
-### BERT サイズの探索
-
-Walk の最大深さ 4 辺、8 epoch、attention head 4、バッチ 64、学習率 0.001 を固定し、埋め込み幅と層数を変更した。同じ検証対象 75 件を使用した。表は seed 42 での検証結果。モデルファイルのサイズは学習後の DJL パラメータファイルの実測値。
-
-| 幅 | 層 | 検証 Hits@1 | 学習（秒） | パラメータファイル（MiB） |
-| ---: | ---: | ---: | ---: | ---: |
-| 32 | 2 | 0.387 | 42.24 | 0.14 |
-| 32 | 3 | 0.413 | 57.74 | 0.19 |
-| 32 | 4 | 0.360 | 75.96 | 0.24 |
-| 64 | 2 | 0.453 | 42.13 | 0.48 |
-| 64 | 3 | 0.467 | 58.79 | 0.67 |
-| 64 | 4 | 0.493 | 79.33 | 0.87 |
-| 128 | 2 | 0.493 | 43.86 | 1.77 |
-| 128 | 3 | 0.480 | 59.31 | 2.53 |
-| 128 | 4 | 0.587 | 77.20 | 3.29 |
-
-| 幅 | 層 | seed 42 | 43 | 44 | 検証平均 Hits@1 |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 | 3 | 0.467 | 0.507 | 0.493 | 0.489 |
-| 64 | 4 | 0.493 | 0.493 | 0.453 | 0.480 |
-| 128 | 4 | 0.587 | 0.440 | 0.453 | 0.493 |
-
-seed 42 の上位 2 構成を seed 43 と 44 で追加評価した。同点の次点は幅が小さい方を選んだ。幅 128・4 層の検証平均が現行設定の幅 64・3 層を上回った差は、延べ 225 件で正解 1 件分。幅 128・4 層を最終評価の候補に選んだ。
-
-```sh
-CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
-  PYTORCH_VERSION=2.5.1 PYTORCH_FLAVOR=cu124 \
-  build/install/EventPrediction/bin/EventPrediction experiment corpus gpu-size-results config/bert-gpu-size-sweep.properties 5 paper
-```
-
-元の評価 20 グラフの 83 対象に対する結果。
-
-| 幅・層 | seed 42 | 43 | 44 | 45 | 46 | 平均 Hits@1 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64・3 | 0.386 | 0.398 | 0.434 | 0.446 | 0.386 | 0.410 |
-| 128・4 | 0.494 | 0.434 | 0.398 | 0.494 | 0.458 | 0.455 |
-
-幅 128・4 層の学習時間は RTX 6000 Ada 1 枚で平均 93.81 秒。各回の CUDA 初期化とモデル保存を含む。既存設定に対する平均 Hits@1 の差は +0.046。
-
-### 学習時のマスク方法
-
-`prepare` の最後の引数に、学習用のマスク率と選び方を指定できる。
-
-```sh
-build/install/EventPrediction/bin/EventPrediction prepare /path/to/KGRC-RDF split.tsv corpus-balanced 42 4 100 0.35 balanced
-```
-
-- `position` は Walk 内の対象位置を一様に選ぶ。既定設定は `position`、マスク率 0.20。
-- `node` は Walk 内の対象ノード ID を一様に選び、その ID の出現をすべて隠す。マスク率はユニークな対象ノード数に適用する。
-- `balanced` は行動と対象物を交互に選ぶ。先に選ぶ種別を乱数で決め、片方の種別が尽きたら残りから選ぶ。
-
-どの方法も Walk ごとに 5 通りを生成する。評価側は従来どおり対象ノードを約 20% 隠し、学習側の引数は評価側に適用しない。
-
-幅 128・4 層、8 epoch、Walk の最大深さ 4 辺で、同じ検証対象 75 件を比較した。各候補のマスク済み Walk は 40,000 行。学習は各マスク位置に対して損失を計算するため、マスク率によって教師ラベル総数と更新回数が異なる。評価入力、対象一覧、正解は全候補でバイト単位で一致することを確認した。
-
-| 学習マスク | 教師ラベル数 | 検証 Hits@1 (seed 42) | 学習（秒） |
-| --- | ---: | ---: | ---: |
-| 位置 20% | 40,000 | 0.587 | 77.20 |
-| 位置 35% | 64,385 | 0.507 | 114.25 |
-| 位置 50% | 100,280 | 0.520 | 188.48 |
-| ノード 20% | 42,374 | 0.480 | 82.38 |
-| 種別交互 35% | 64,385 | 0.520 | 126.24 |
-
-上位の変更案 2 件を seed 43・44 でも検証した。
-
-| 学習マスク | seed 42 | 43 | 44 | 検証平均 Hits@1 |
-| --- | ---: | ---: | ---: | ---: |
-| 位置 20% | 0.587 | 0.440 | 0.453 | 0.493 |
-| 位置 50% | 0.520 | 0.440 | 0.507 | 0.489 |
-| 種別交互 35% | 0.520 | 0.480 | 0.493 | 0.498 |
-
-種別交互 35% を検証結果から選び、元の評価 20 グラフ（83 対象）で各 5 回を比較した。
-
-| 学習マスク | 42 | 43 | 44 | 45 | 46 | 平均 Hits@1 | 平均学習（秒） |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 位置 20% | 0.494 | 0.434 | 0.398 | 0.494 | 0.458 | 0.455 | 93.81 |
-| 種別交互 35% | 0.458 | 0.446 | 0.410 | 0.506 | 0.386 | 0.441 | 147.44 |
-
-種別交互 35% の位置 20% に対する平均 Hits@1 の差は -0.014。
-
-### BERT サイズの追加探索
-
-Walk 最大深さ 4 辺、位置単位マスク 20%、8 epoch、attention head 4、バッチ 64 を固定し、幅 256・6 層まで探索した。下表は既存の検証 75 件での seed 42 の結果。幅 256・6 層で学習損失が後半に増える回があったため、同じサイズで学習率を半分にした試行も追加した。
-
-| 幅 | 層 | 学習率 | 検証 Hits@1 | 学習（秒） |
-| ---: | ---: | ---: | ---: | ---: |
-| 128 | 4 | 0.001 | 0.587 | 77.20 |
-| 128 | 6 | 0.001 | 0.467 | 104.15 |
-| 192 | 4 | 0.001 | 0.480 | 80.90 |
-| 192 | 6 | 0.001 | 0.453 | 102.58 |
-| 256 | 4 | 0.001 | 0.440 | 80.07 |
-| 256 | 6 | 0.001 | 0.427 | 102.43 |
-| 256 | 6 | 0.0005 | 0.493 | 99.75 |
-
-| 幅 | 層 | 学習率 | seed 42 | 43 | 44 | 検証平均 Hits@1 |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 128 | 4 | 0.001 | 0.587 | 0.440 | 0.453 | 0.493 |
-| 128 | 6 | 0.001 | 0.467 | 0.453 | 0.400 | 0.440 |
-| 192 | 4 | 0.001 | 0.480 | 0.413 | 0.440 | 0.444 |
-| 256 | 6 | 0.0005 | 0.493 | 0.587 | 0.493 | 0.524 |
-
-検証で選んだ幅 256・6 層、学習率 0.0005 を元の評価対象 83 件で 5 回評価した。推論は従来の連結 3 Walk・多数決を使った。
-
-| 幅・層 | seed 42 | 43 | 44 | 45 | 46 | 平均 Hits@1 | 平均学習（秒） |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 128・4 | 0.494 | 0.434 | 0.398 | 0.494 | 0.458 | 0.455 | 93.81 |
-| 256・6 | 0.349 | 0.446 | 0.518 | 0.446 | 0.337 | 0.419 | 128.64 |
-
-幅 256・6 層を再評価する際は `experiment` の設定ファイル引数に `config/bert-gpu-extended-size.properties` を指定する。
-
-### 推論時の Walk とスコア集約の予備実験
-
-幅 128・4 層で作成済みのチェックポイントを再使用した。推論時に複数 Walk を連結すると、学習時の 1 Walk 入力とは異なる位置で BERT がマスクを見る。連結と個別入力、最上位候補の多数決と候補確率の平均を比較した。確率は対象種別と一致する候補だけで softmax を取り、Walk ごとに正規化した。Walk は対象を含む異なる系列を生成順に最大 3 本または 5 本選んだ。
-
-| 入力 | 最大 Walk 数 | 集約方法 | 検証 Hits@1（3 seed） |
-| --- | ---: | --- | ---: |
-| 連結 | 3 | 多数決 | 0.493 |
-| 連結 | 3 | 確率平均 | 0.502 |
-| 個別 | 3 | 多数決 | 0.516 |
-| 個別 | 3 | 確率平均 | 0.538 |
-| 個別 | 5 | 確率平均 | 0.564 |
-
-検証で選んだ個別 5 Walk・確率平均を元の 83 対象で確認した。seed 42〜46 の平均は **0.629（261/415 件）** で、既存の連結 3 Walk・多数決は **0.455（189/415 件）** だった。この比較に基づき、通常の `predict` は個別 5 Walk・確率平均を使う。
-
-幅 256・6 層に同じ個別 5 Walk・確率平均を適用した構成を参照設定とした。既存の 5 チェックポイントで CLI の既定動作を確認し、平均 Hits@1 **0.641（266/415 件）** を再現した。
-
-## TransE のハイパーパラメータ探索
-
-Kotlin の TransE 実装を用い、埋め込み次元 25・50・100・200、学習率 0.01・0.05・0.1、epoch 15・30・90、head・tail 各側の負例候補抽出回数 1・3 の 72 構成を比較した。既知の正例を引いた場合はその負例更新を省く。元の学習 100 グラフ内で作った学習 80・検証 20 の分割を使用し、同じ 75 対象で各構成を seed 42〜44 の 3 回評価した。同点は、次元・epoch・負例抽出回数から見積もった計算量が小さい方を優先した。
-
-| 設定 | 次元 | 学習率 | epoch | 各側の負例抽出回数 | 検証平均 Hits@1 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 既定 | 200 | 0.05 | 30 | 1 | 0.187 |
-| 1 位 | 50 | 0.1 | 90 | 3 | 0.209 |
-| 2 位 | 25 | 0.01 | 15 | 3 | 0.204 |
-| 3 位 | 50 | 0.01 | 15 | 1 | 0.200 |
-
-検証 1 位を元の学習 100 グラフで学習し、評価 20 グラフの 83 対象で seed 42〜46 の 5 回を比較した。
-
-| 設定 | 42 | 43 | 44 | 45 | 46 | 最終評価 Hits@1 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 既定 | 0.120 | 0.145 | 0.145 | 0.133 | 0.133 | 0.135 |
-| 検証 1 位 | 0.108 | 0.145 | 0.108 | 0.108 | 0.120 | 0.118 |
-
-検証 1 位は最終評価で既定値を上回らなかったため、比較実験の既定値は維持した。検証 1 位を再実行する。
+### データ分割とコーパス生成
 
 ```sh
 ./gradlew installDist
-build/install/EventPrediction/bin/EventPrediction transe corpus transe-results config/transe-validation-best.properties 42 5
-```
-
-## ComplEx のハイパーパラメータ探索
-
-埋め込み次元 32・50・100・200、学習率 0.01・0.05・0.1、epoch 15・30・90、head・tail 各側の負例候補抽出回数 1・3 の 72 構成を比較した。設定上の次元は実部と虚部を合わせた幅で、100 は 50 個の複素成分に相当する。分割、seed、同点時の選定基準は TransE の探索と共通。
-
-| 設定 | 次元 | 学習率 | epoch | 各側の負例抽出回数 | 検証平均 Hits@1 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 既定 | 200 | 0.05 | 30 | 1 | 0.227 |
-| 1 位 | 100 | 0.05 | 90 | 1 | 0.293 |
-| 2 位 | 200 | 0.05 | 90 | 1 | 0.289 |
-| 3 位 | 200 | 0.1 | 90 | 1 | 0.289 |
-
-検証 1 位を元の学習 100 グラフで学習し、評価 20 グラフの 83 対象で seed 42〜46 の 5 回を比較した。
-
-| 設定 | 42 | 43 | 44 | 45 | 46 | 最終評価 Hits@1 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 既定 | 0.120 | 0.157 | 0.169 | 0.157 | 0.133 | 0.147 |
-| 検証 1 位 | 0.157 | 0.181 | 0.169 | 0.108 | 0.169 | 0.157 |
-
-検証 1 位を再実行する。
-
-```sh
-./gradlew installDist
-build/install/EventPrediction/bin/EventPrediction complex corpus complex-results config/complex-validation-best.properties 42 5
-```
-
-## 公開データ全件での BERT 評価
-
-KGRC4SI-RDF 5.0.0 の RDF 709 ファイルのうち、シナリオ形式の 706 グラフすべてを 2 分割交差検証で評価した。残り 3 ファイルはスキーマ・補助データ。論文の 100 件で学習・20 件で評価した実験とは、分割と学習件数が異なる。
-
-同じシナリオ名のシーン・連番違いをまとめ、同一 SHA-256 の RDF があれば同じグループに統合した。グループ名をソートして Python の `Random(42)` で並べ替え、グループ件数の降順で安定ソートした。各グループはグラフ数の少ない分割に割り当て、同数なら分割 1 を選んだ。分割間のシナリオ、グラフ ID、ファイル内容の重複がないことを確認した。分割ごとに相手側のグラフだけから語彙を作り、参照モデルを seed 42 で 8 epoch 学習した。既存の構成選定で参照したグラフも、今回の全件評価には含まれる。
-
-| 評価分割 | 学習グラフ | 評価グラフ | 対象 | 正解 | Hits@1 | GPU 学習（秒） |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 353 | 353 | 1525 | 784 | 0.514 | 437.81 |
-| 2 | 353 | 353 | 1372 | 355 | 0.259 | 428.48 |
-
-| 対象種別 | 対象 | 正解 | 未知ラベル | 予測不能 | Hits@1 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 全体 | 2897 | 1139 | 170 | 0 | **0.393** |
-| 行動 | 1462 | 726 | 26 | 0 | **0.497** |
-| 対象物 | 1435 | 413 | 144 | 0 | **0.288** |
-
-全体の Hits@1 は 2 分割の正解数の合計を対象数の合計で割ったもの。RTX 6000 Ada を分割ごとに 1 枚ずつ使用した。分割マニフェストの SHA-256 は次のとおり。
-
-- 分割 1 は `6009a4980cbfae1160fe82d534ab260c99e7d2d0aabf58e0b838a270ef4f56b0`。
-- 分割 2 は `a5dbab374613f4d17bc73433e0126b556cef4a7f9b7b878d48ed5858b96bddc1`。
-
-## CBOW の構成探索
-
-同じ学習・検証分割を使い、埋め込み次元 50・100・200、Walk 上の片側の文脈窓 1・2・4 トークン、head・tail 予測器の全結合層数 2・4・32、隠れ層幅 64・128 の 54 構成を比較した。層数は出力層を含む。CBOW の学習は 3 epoch、head・tail 予測器は 12 epoch に固定し、CPU 上で実行した。seed 42 の上位 4 件と既定設定について、seed 43・44 でも同じ検証 75 対象を予測した。同点は予測器の概算重み数が少ない方を優先した。
-
-| 次元 | 文脈窓 | 層数 | 隠れ層幅 | 42 | 43 | 44 | 検証 Hits@1 |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 200 | 1 | 32 | 64 | 0.280 | 0.280 | 0.280 | 0.280 |
-| 100 | 1 | 32 | 64 | 0.280 | 0.253 | 0.280 | 0.271 |
-| 200 | 1 | 4 | 64 | 0.253 | 0.253 | 0.253 | 0.253 |
-| 100 | 1 | 32 | 128 | 0.267 | 0.093 | 0.053 | 0.138 |
-| 200 | 2 | 32 | 64 | 0.013 | 0.013 | 0.013 | 0.013 |
-
-検証 1 位は、埋め込み次元 200・文脈窓 1・全結合 32 層・隠れ層幅 64。元の学習 100 グラフ・評価 20 グラフ（83 対象）で、既定の文脈窓 2 と比較した。
-
-| 文脈窓 | 42 | 43 | 44 | 45 | 46 | 最終評価 Hits@1 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 既定の 2 | 0.012 | 0.036 | 0.036 | 0.036 | 0.024 | 0.029 |
-| 検証で選んだ 1 | 0.181 | 0.181 | 0.181 | 0.060 | 0.181 | 0.157 |
-
-既定設定は維持し、検証 1 位を指定して単独実行できる。
-
-```sh
-./gradlew installDist
-OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction cbow corpus cbow-results config/cbow-validation-best.properties 42 5
-```
-
-## 推論時だけ Walk の深さを変更した実験
-
-深さ 4 辺で学習済みの参照 BERT（幅 256・6 層・8 epoch）を固定した。推論用 Walk を深さ 2・4・6 辺で生成し直し、同じ評価グラフと欠損位置、最大 5 Walk の個別推論と確率平均で比較した。検証・最終評価とも、深さを変えたコーパスの対象一覧と正解が元のコーパスとバイト単位で一致することを確認した。モデルの再学習は行っていない。
-
-| 推論深さ | 検証 seed 42 | 43 | 44 | 平均 Hits@1 |
-| ---: | ---: | ---: | ---: | ---: |
-| 2 | 0.547 | 0.573 | 0.573 | 0.564 |
-| 4 | 0.547 | 0.547 | 0.573 | 0.556 |
-| 6 | 0.507 | 0.560 | 0.560 | 0.542 |
-
-検証で最良の変更案（深さ 2 辺）を、元の評価 20 グラフの 83 対象で既定の深さ 4 辺と比較した。
-
-| 推論深さ | 全体 Hits@1 | 行動 Hits@1 | 対象物 Hits@1 | 全体の正解数 |
-| ---: | ---: | ---: | ---: | ---: |
-| 4 | 0.641 | 0.725 | 0.563 | 266/415 |
-| 2 | 0.528 | 0.590 | 0.470 | 219/415 |
-
-推論用のコーパスを既存のコーパスと別のディレクトリに生成して再実行する例。
-
-```sh
-build/install/EventPrediction/bin/EventPrediction prepare /path/to/KGRC-RDF split.tsv inference-depth-2 42 2 100
-build/install/EventPrediction/bin/EventPrediction predict checkpoint inference-depth-2 predictions-depth-2.tsv
-build/install/EventPrediction/bin/EventPrediction evaluate inference-depth-2/truth.tsv predictions-depth-2.tsv checkpoint/vocabulary.txt
-```
-
-## Skip-gram の構成探索
-
-CBOW と同じ検証分割・54 構成を用いて、埋め込み次元 50・100・200、片側の文脈窓 1・2・4、全結合層数 2・4・32、隠れ幅 64・128 を比較した。CPU 上で seed 42 の上位 4 件と既定設定を seed 43・44 でも同じ 75 対象で評価した。同点は予測器の概算重み数が少ない方を優先した。
-
-| 次元 | 文脈窓 | 層数 | 隠れ幅 | 42 | 43 | 44 | 検証 Hits@1 |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 200 | 4 | 2 | 64 | 0.320 | 0.293 | 0.280 | 0.298 |
-| 200 | 4 | 4 | 128 | 0.307 | 0.307 | 0.267 | 0.293 |
-| 100 | 4 | 4 | 128 | 0.307 | 0.280 | 0.280 | 0.289 |
-| 200 | 2 | 2 | 128 | 0.307 | 0.200 | 0.187 | 0.231 |
-| 200 | 2 | 32 | 64 | 0.253 | 0.000 | 0.213 | 0.156 |
-
-検証 1 位は埋め込み 200 次元・文脈窓は左右 4 トークン・全結合 2 層（隠れ層と出力層）・隠れ幅 64。元の学習 100 グラフ・評価 20 グラフ（83 対象）で既定設定と比較した。
-
-| 設定 | 42 | 43 | 44 | 45 | 46 | 最終評価 Hits@1 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 既定 | 0.000 | 0.181 | 0.000 | 0.024 | 0.000 | 0.041 |
-| 検証 1 位 | 0.181 | 0.157 | 0.205 | 0.181 | 0.181 | 0.181 |
-
-既定設定は維持し、検証 1 位を指定して単独実行できる。
-
-```sh
-./gradlew installDist
-OMP_NUM_THREADS=2 build/install/EventPrediction/bin/EventPrediction skip-gram corpus skip-gram-results config/skip-gram-validation-best.properties 42 5
-```
-
-## 学習時だけ Walk の深さを変更した実験
-
-参照 BERT（幅 256・6 層、学習率 0.0005、8 epoch）で学習用 Walk の深さを変更した。推論用の深さ 4 辺、欠損位置、最大 5 Walk の個別推論と確率平均を全条件で固定した。混合条件では、各グラフの 100 Walk から深さ 4 と 6 を交互に 50 本ずつ選び、各 Walk のマスク済み 5 パターンを保持した。
-
-| 学習深さ | 学習用教師ラベル | 検証 seed 42 | 43 | 44 | 検証 Hits@1 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 4（既定） | 40,000 | 0.547 | 0.547 | 0.573 | 0.556 |
-| 6 | 40,000 | 0.533 | — | — | — |
-| 8 | 53,855 | 0.547 | 0.560 | 0.560 | 0.556 |
-| 4 と 6 の混合 | 40,000 | 0.600 | 0.507 | 0.560 | 0.556 |
-
-3 seed の検証平均は、深さ 4、深さ 8、深さ 4 と 6 の混合で同じだった。同点の変更案では深さ 8 を選んだ。元の評価 20 グラフ（83 対象）で 5 seed を比較した。
-
-| 学習深さ | 全体 Hits@1 | 行動 Hits@1 | 対象物 Hits@1 | 正解数 | 平均 GPU 学習（秒） |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 4（既定） | 0.641 | 0.725 | 0.563 | 266/415 | 128.64 |
-| 8 | 0.576 | 0.665 | 0.493 | 239/415 | 172.45 |
-
-深さ 8 では同じマスク率でも Walk あたりのマスク位置が増え、教師ラベル数と更新回数が変わった。推論入力は全条件でバイト単位で同一。
-
-## 複数 Walk をまとめて学習する試作
-
-学習用グラフだけを使い、同じ対象ノード ID を含む最大 5 個の異なる Walk 入力を 1 グループにした。グループ内では全 Walk の該当ノードをすべてマスクする。対象ノードはグラフ内で順番を乱数で決め、繰り返し使用する。各グラフから 100 グループを作成した。この試作ではグループごとに 1 ノードを隠す。
-
-比較した損失は、同種候補で正規化した正解ラベル確率の負の対数を Walk 間で平均する `walk-mean` と、同じ確率を Walk 間で平均してから負の対数を取る `probability-mean`。どちらもグループごとの損失を平均して更新した。幅 256・6 層、8 epoch、学習率 0.0005、Walk 深さ 4。1 バッチは最大 12 グループで、同じ seed なら双方の入力順は同じ。推論は、既存の評価コーパスの最大 5 Walk を個別に推論し、候補確率を平均した。
-
-検証の学習データは 8,000 グループ・39,818 Walk 入力。1 seed ごとの評価対象は 75 件。
-
-| 損失 | 42 | 43 | 平均 Hits@1 | 正解 / 対象 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 既存の単独 Walk 学習 | 0.547 | 0.547 | 0.547 | 82/150 |
-| walk-mean | 0.467 | 0.467 | 0.467 | 70/150 |
-| probability-mean | 0.360 | 0.507 | 0.433 | 65/150 |
-
-最終評価の学習データは 10,000 グループ・49,818 Walk 入力。1 seed ごとの評価対象は 83 件。
-
-| 損失 | 42 | 43 | 44 | 平均 Hits@1 | 正解 / 対象 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 既存の単独 Walk 学習 | 0.639 | 0.639 | 0.639 | 0.639 | 159/249 |
-| walk-mean | 0.470 | 0.410 | 0.470 | 0.450 | 112/249 |
-| probability-mean | 0.422 | 0.446 | 0.398 | 0.422 | 105/249 |
-
-最終評価の内訳。
-
-| 損失 | 行動 Hits@1 | 対象物 Hits@1 | 平均 GPU 学習（秒） |
-| --- | ---: | ---: | ---: |
-| walk-mean | 0.550 | 0.357 | 137.76 |
-| probability-mean | 0.542 | 0.310 | 138.40 |
-
-両損失の差は同一グループ入力での比較。既存の単独 Walk 学習との差には、グループ化に伴う対象の抽出と更新回数の違いも含まれる。試作は専用コマンドで実行できる。
-
-```sh
 app=build/install/EventPrediction/bin/EventPrediction
-"$app" prepare-groups /path/to/KGRC-RDF split.tsv groups.tsv 42 4 100
-"$app" train-groups groups.tsv grouped-checkpoint probability-mean config/bert-gpu-extended-size.properties 42
-"$app" predict grouped-checkpoint corpus predictions.tsv
-"$app" evaluate corpus/truth.tsv predictions.tsv grouped-checkpoint/vocabulary.txt
+dataset=/path/to/KGRC-RDF
+
+"$app" split "$dataset" split.tsv 42 100 20
+"$app" prepare "$dataset" split.tsv corpus 42 4 100 0.2 position
 ```
 
-## Walk の選択・集約方法の追加比較
+`split` は同じシナリオや同一チェックサムの RDF が両側に入らないように分割します。`prepare` の末尾は seed、最大 Walk 深さ、グラフあたりの Walk 数、学習側のマスク率、方式の順です。方式は `position`、`node`、`balanced` から選べます。評価側のマスク率は 20% で、入力と正解は別ファイルです。個別 RDF の変換には `"$app" convert input.ttl graph.tsv` を使います。
 
-参照 BERT の重みと評価対象を固定し、16 通りを比較した。生成順・観測済みラベル数・文脈の多様性・同一入力の重複除去で Walk を選び、通常の確率平均、logit 平均、確率による重み付き平均を試した。重み付き平均では、各 Walk で同じ種別の候補を softmax で正規化し、その中の最大確率を Walk の重みにする。
-
-| 主な方式 | 検証 Hits@1（3 seed） |
-| --- | ---: |
-| 現行の先頭 5 Walk・確率平均 | 0.556 |
-| 先頭 10 Walk・確率平均 | 0.604 |
-| 先頭 20 Walk・確率平均 | 0.609 |
-| 多様な 10 Walk・確率平均 | 0.609 |
-| 先頭 10 Walk・信頼度で重み付け | 0.622 |
-
-検証で最良だった最大 10 Walk の重み付き平均を、元の 20 グラフ（5 seed）および全 706 グラフの 2 分割評価の既存チェックポイントで確認した。
-
-| 評価 | 現行 | 10 Walk・重み付き平均 |
-| --- | ---: | ---: |
-| 元の 20 グラフ | 0.641（266/415） | 0.651（270/415） |
-| 全 706 グラフ | 0.393（1139/2897） | 0.399（1157/2897） |
-
-最大 Walk 数を増やすと推論回数も増える。上記は試作の測定値で、通常の予測コマンドは先頭 5 Walk の確率平均を使う。
-
-## Ettin Encoder による候補の再順位付け
-
-事前学習済みの Ettin Encoder 32M を ONNX Runtime で実行し、参照 BERT の上位 10 候補を再順位付けした。評価用 Walk の可視辺だけから短い英語の説明を作り、Ettin のマスク位置で候補ラベルのサブトークン対数確率を平均した。この値に重みを掛け、BERT の対数確率に加えた。Ettin 自体は追加学習していない。出力は対象と同じ種別の候補から選ぶ。[Ettin Encoder 32M](https://huggingface.co/jhu-clsp/ettin-encoder-32m) · [使用した ONNX 配布版](https://huggingface.co/onnx-community/ettin-encoder-32m-ONNX/tree/37b0e13e959679e9bd8a5cf4b7b49eda17cd5042)
-
-比較は候補を BERT 上位 10 件に固定する条件と、公開スキーマ `vh2kg_schema.ttl` の行動・対象物ラベルのうち BERT 学習語彙にない候補を加える条件で行った。個別シナリオの RDF や補助ファイルに含まれる正解は候補の追加に使わない。スキーマだけから加えた候補の BERT 側の事前確率は、ショートリスト最下位の半分とした。検証 3 seed で非ゼロの重み 0.05・0.1・0.25・0.5・1・2・4 を試し、両条件とも 0.25 を選んだ。
-
-| 設定 | 検証 Hits@1 | 最終全体 | 最終行動 | 最終対象物 |
-| --- | ---: | ---: | ---: | ---: |
-| 現行 BERT | 0.556 | 0.641 | 0.725 | 0.563 |
-| Ettin・上位 10 に固定 | 0.587 | 0.588 | 0.610 | 0.567 |
-| Ettin・スキーマ候補を追加 | 0.587 | 0.588 | 0.610 | 0.567 |
-
-最終評価は元の 20 グラフの 83 対象を各 5 seed で測定した。候補集合の正解包含率は検証で 191/225 から 197/225 に上がり、最終評価では 384/415 のままだった。追加候補が最終評価で正解した件数は 0。試作は全体・行動の精度を下げたため、参照設定には採用していない。学習データで最頻の行動 `walk` を返す基準は、元の評価で 15/40（0.375）、全 706 グラフで 656/1,462（0.449）。
-
-再実行には、ONNX 配布版から同じリビジョンの `tokenizer.json`、`onnx/model.onnx`、`onnx/model.onnx_data` を取得して一つのディレクトリに置く。
+### BERT の学習・推論・評価
 
 ```sh
-app=build/install/EventPrediction/bin/EventPrediction
-"$app" ettin-score checkpoint corpus /path/to/ettin scores.tsv /path/to/vh2kg_schema.ttl
-"$app" ettin-select scores.tsv predictions.tsv 0.25 fixed
-"$app" ettin-select scores.tsv expanded-predictions.tsv 0.25 expanded
-"$app" evaluate corpus/truth.tsv predictions.tsv
+"$app" train corpus/train.tsv checkpoint
+"$app" predict checkpoint corpus predictions.tsv
+"$app" evaluate corpus/truth.tsv predictions.tsv checkpoint/vocabulary.txt
+
+# 学習から評価までを seed 42〜46 で実行
+"$app" experiment corpus bert-results
 ```
 
-## 対象ノード周辺の部分グラフによる予測
+`train` と `experiment` は Java properties 形式の設定を受け取ります。[参照モデルの設定](config/bert-gpu-extended-size.properties)。既定の EarlyStop は平均学習損失が 0.001 を超えて改善しない状態が 2 epoch 続くと終了し、最小損失のモデルを残します。表の固定 epoch の実験を再現するには、設定のコピーに `earlyStopPatience=0` を追加します。`predict` の末尾に `paper` を付けると論文方式の 3 Walk 連結・多数決を使います。`experiment corpus output settings.properties 5 paper` でも指定できます。
 
-アクション中心グラフから欠損ノードを中心に半径 1 または 2 辺の部分グラフを抽出した。ノードは距離順に最大 24 個。部分グラフ内の `nextEvent` や `mainObject` などの辺を保持し、関係の種類と向きごとに隣接ノード表現を平均して更新する。最後に中心ノードから同種候補のスコアを出す。実装は DJL 上の関係別メッセージ伝播で、Walk を生成しない。入力はラベル、辺、マスク種別で構成し、元 RDF の URI やノード ID はモデルに入力しない。
+単一のマスクを補う例は `"$app" fill checkpoint 'ACTION:walk' 'REL:mainObject' '[MASK]'` です。
 
-学習用グラフごとに約 20% の対象をランダムにマスクした 100 パターンを生成し、幅 64、12 epoch、バッチ 64、Adam 学習率 0.001 で学習した。半径 1 では 1 回、半径 2 では 2 回のメッセージ伝播を使う。評価では既存 BERT の `targets.tsv` に指定されたノードをすべてマスクし、学習・評価間でシナリオとチェックサムに重複がないことを確認した。
-
-| モデル | 検証 seed 42 | 43 | 44 | 平均 Hits@1 |
-| --- | ---: | ---: | ---: | ---: |
-| 参照 BERT | 0.547 | 0.547 | 0.573 | 0.556 |
-| 部分グラフ 1 辺 | 0.480 | 0.440 | 0.440 | 0.453 |
-| 部分グラフ 2 辺 | 0.707 | 0.720 | 0.720 | 0.716 |
-
-検証で半径 2 辺を選び、元の 20 グラフ・83 対象を 5 seed で評価した。BERT は保存済みの参照チェックポイントでの結果。学習時間は RTX 6000 Ada 1 枚あたりで、モデル・入力形式・epoch 数は異なる。
-
-| モデル | 全体 Hits@1 | 行動 | 対象物 | 全体正解 / 対象 | 平均学習（秒） |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 参照 BERT | 0.641 | 0.725 | 0.563 | 266/415 | 128.64 |
-| 部分グラフ 2 辺 | 0.778 | 0.915 | 0.651 | 323/415 | 16.88 |
-
-全 706 グラフについても、既存の 2 分割と同じ欠損を固定し、各分割で seed 42 のモデルを学習した。
-
-| モデル | 全体 Hits@1 | 行動 | 対象物 | 全体正解 / 対象 |
-| --- | ---: | ---: | ---: | ---: |
-| 参照 BERT | 0.393 | 0.497 | 0.288 | 1139/2897 |
-| 部分グラフ 2 辺 | 0.777 | 0.854 | 0.698 | 2250/2897 |
-
-分割 1 の部分グラフモデルは Hits@1 0.772、学習 53.73 秒。
-分割 2 の部分グラフモデルは Hits@1 0.781、学習 59.82 秒。
-推論方式の既定は維持し、部分グラフモデルは専用コマンドで学習・評価する。
+### 部分グラフと埋め込みベースの比較手法
 
 ```sh
-./gradlew installDist
-build/install/EventPrediction/bin/EventPrediction subgraph-experiment /path/to/KGRC-RDF split.tsv corpus subgraph-results 2 42 5
+"$app" subgraph-experiment "$dataset" split.tsv corpus subgraph-results 2 42 5
+"$app" baselines corpus baseline-results 42 5
+"$app" transe corpus transe-results
+"$app" complex corpus complex-results config/complex-validation-best.properties 42 5
+"$app" cbow corpus cbow-results config/cbow-validation-best.properties 42 5
+"$app" skip-gram corpus skip-gram-results config/skip-gram-validation-best.properties 42 5
 ```
+
+`subgraph-experiment` は欠損周辺の部分グラフを直接使い、末尾で半径、開始 seed、実行回数を指定します。`baselines` は 4 手法を既定設定で実行します。単独コマンドには設定ファイル、開始 seed、実行回数を指定できます。
+
+### GPU と試作コマンド
+
+既定の実行デバイスは CPU です。GPU では `EVENT_PREDICTION_DEVICE=gpu` または `gpu:N` を指定します。N はプロセスに見える GPU の番号です。RTX 6000 Ada で使った例です。
+
+```sh
+CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
+  PYTORCH_VERSION=2.5.1 PYTORCH_FLAVOR=cu124 \
+  "$app" experiment corpus gpu-results
+```
+
+- 複数 Walk をまとめて学習する `prepare-groups` と `train-groups` の実行例は [試作記録](EXPERIMENTS.md#複数-walk-をまとめて学習する試作) を参照してください。
+- Ettin のモデル取得と `ettin-score`、`ettin-select` の実行例は [再順位付けの記録](EXPERIMENTS.md#ettin-encoder-による候補の再順位付け) を参照してください。

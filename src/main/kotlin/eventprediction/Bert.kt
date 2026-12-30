@@ -38,17 +38,30 @@ internal data class BertSettings(
     val epochs: Int = 8,
     val learningRate: Float = 0.0005f,
     val seed: Long = 42,
+    val earlyStopPatience: Int = 0,
+    val earlyStopMinDelta: Double = 0.0,
 ) {
     init {
         require(length >= 7 && width > 0 && heads > 0 && width % heads == 0 && layers > 0)
         require(batch > 0 && epochs > 0 && learningRate.isFinite() && learningRate > 0)
+        require(earlyStopPatience >= 0 && earlyStopMinDelta.isFinite() && earlyStopMinDelta >= 0) {
+            "EarlyStop patience and minimum delta must be nonnegative, and minimum delta must be finite"
+        }
     }
 
+    fun earlyStop(): LossEarlyStop? = if (earlyStopPatience == 0) null else LossEarlyStop(earlyStopPatience, earlyStopMinDelta)
+
     fun write(path: Path) {
+        val earlyStopSettings =
+            if (earlyStopPatience == 0 && earlyStopMinDelta == 0.0) {
+                ""
+            } else {
+                "earlyStopPatience=$earlyStopPatience\nearlyStopMinDelta=$earlyStopMinDelta\n"
+            }
         Files
             .writeString(
                 path,
-                "length=$length\nwidth=$width\nheads=$heads\nlayers=$layers\nbatch=$batch\nepochs=$epochs\nlearningRate=$learningRate\nseed=$seed\n",
+                "length=$length\nwidth=$width\nheads=$heads\nlayers=$layers\nbatch=$batch\nepochs=$epochs\nlearningRate=$learningRate\nseed=$seed\n$earlyStopSettings",
             )
     }
 
@@ -65,6 +78,8 @@ internal data class BertSettings(
                 values.getProperty("epochs")?.toInt() ?: defaults.epochs,
                 values.getProperty("learningRate")?.toFloat() ?: defaults.learningRate,
                 values.getProperty("seed")?.toLong() ?: defaults.seed,
+                values.getProperty("earlyStopPatience")?.toInt() ?: defaults.earlyStopPatience,
+                values.getProperty("earlyStopMinDelta")?.toDouble() ?: defaults.earlyStopMinDelta,
             )
         }
     }
@@ -189,6 +204,7 @@ internal fun trainBert(
     val words = vocabulary(examples)
     val ids = words.withIndex().associate { it.value to it.index }
     val random = Random(settings.seed)
+    val earlyStop = settings.earlyStop()
     Files.createDirectories(checkpoint)
     val device = computeDevice()
     println("BERT training device: $device")
@@ -204,7 +220,7 @@ internal fun trainBert(
             trainer.initialize(shape, shape, shape, Shape(settings.batch.toLong(), 1))
             Files.newBufferedWriter(checkpoint.resolve("loss.tsv")).use { log ->
                 log.appendLine("epoch\tmean_mask_loss")
-                repeat(settings.epochs) { epoch ->
+                for (epoch in 1..settings.epochs) {
                     var total = 0.0
                     for (batch in examples.shuffled(random).chunked(settings.batch)) {
                         trainer.manager.newSubManager().use { manager ->
@@ -225,16 +241,22 @@ internal fun trainBert(
                             trainer.step()
                         }
                     }
-                    val message = "${epoch + 1}\t${total / examples.size}"
+                    val meanLoss = total / examples.size
+                    val message = "$epoch\t$meanLoss"
                     println(message)
                     log.appendLine(message)
                     log.flush()
-                    if (epoch + 1 in snapshotEpochs) {
-                        saveCheckpoint(model, checkpoint.resolve("epoch-${epoch + 1}"), words, settings.copy(epochs = epoch + 1))
+                    val stop =
+                        earlyStop?.update(epoch, meanLoss) {
+                            saveCheckpoint(model, checkpoint, words, settings.copy(epochs = epoch))
+                        } == true
+                    if (epoch in snapshotEpochs && (earlyStop == null || meanLoss.isFinite())) {
+                        saveCheckpoint(model, checkpoint.resolve("epoch-$epoch"), words, settings.copy(epochs = epoch))
                     }
+                    if (stop) break
                 }
             }
-            saveCheckpoint(model, checkpoint, words, settings)
+            if (earlyStop == null) saveCheckpoint(model, checkpoint, words, settings)
         }
     }
 }

@@ -153,6 +153,7 @@ internal fun trainGroupedBert(
     println("Grouped BERT training device: $device, groups=${groups.size}, views=${groups.sumOf { it.views.size }}, objective=$objective")
     Engine.getEngine(ENGINE).setRandomSeed(settings.seed.toInt())
     val random = Random(settings.seed)
+    val earlyStop = settings.earlyStop()
     val config =
         DefaultTrainingConfig(Loss.softmaxCrossEntropyLoss())
             .optDevices(arrayOf(device))
@@ -164,7 +165,7 @@ internal fun trainGroupedBert(
             trainer.initialize(shape, shape, shape, Shape(settings.batch.toLong(), 1))
             Files.newBufferedWriter(checkpoint.resolve("loss.tsv")).use { log ->
                 log.appendLine("epoch\tmean_group_loss")
-                repeat(settings.epochs) { epoch ->
+                for (epoch in 1..settings.epochs) {
                     var total = 0.0
                     for (batch in groups.shuffled(random).chunked(groupsPerBatch)) {
                         val views = batch.flatMap { it.views }
@@ -209,13 +210,19 @@ internal fun trainGroupedBert(
                             trainer.step()
                         }
                     }
-                    val message = "${epoch + 1}\t${total / groups.size}"
+                    val meanLoss = total / groups.size
+                    val message = "$epoch\t$meanLoss"
                     println(message)
                     log.appendLine(message)
                     log.flush()
+                    val stop =
+                        earlyStop?.update(epoch, meanLoss) {
+                            saveCheckpoint(model, checkpoint, words, settings.copy(epochs = epoch))
+                        } == true
+                    if (stop) break
                 }
             }
-            saveCheckpoint(model, checkpoint, words, settings)
+            if (earlyStop == null) saveCheckpoint(model, checkpoint, words, settings)
         }
     }
     Files.writeString(checkpoint.resolve("group-objective.txt"), objective.name + "\n")

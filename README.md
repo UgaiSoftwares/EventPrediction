@@ -39,6 +39,17 @@ build/install/EventPrediction/bin/EventPrediction fill checkpoint 'ACTION:walk' 
 
 DJL の BERT エンコーダーと PyTorch エンジンを使用する。参照設定は幅 256、6 層、attention head 4、系列長 32、バッチ 64、8 epoch、学習率 0.0005。コーパスは最大深さ 4 辺の Walk と位置単位 20% マスクを既定で使う。既定の実行デバイスは CPU。初回に対応するネイティブライブラリを DJL が取得する場合がある。語彙は学習 Walk の入力と正解のみから構築する。任意の Java properties ファイルを第 4 引数に指定すると、`length`、`width`、`heads`、`layers`、`batch`、`epochs`、`learningRate`、`seed` を変更できる。設定、語彙、学習ログとモデルをチェックポイントディレクトリに保存する。
 
+### EarlyStop
+
+`train`、`train-groups`、`experiment` では、設定ファイルに次の項目を追加すると、epoch ごとの平均学習損失を監視できる。
+
+```properties
+earlyStopPatience=2
+earlyStopMinDelta=0.001
+```
+
+損失が最後に改善と判定した値から `earlyStopMinDelta` を超えて減らない epoch が `earlyStopPatience` 回続くと、学習を終了する。有効時は、改善判定のしきい値にかかわらず、最小の有限損失を記録した epoch のモデルを推論に使う。チェックポイントの `bert.properties` にその epoch を、`loss.tsv` に実行した全 epoch の損失を記録する。`earlyStopPatience=0`（既定）では指定した全 epoch を実行する。
+
 ## Walk による予測（#5）
 
 ```sh

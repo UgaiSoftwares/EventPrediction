@@ -1,6 +1,8 @@
 # EventPrediction
 
-生活行動の RDF グラフから、欠損した行動ラベルと対象物ラベルを予測する Kotlin/JVM 実装です。提案手法と当初の実験条件は [論文](https://drive.google.com/file/d/1ygrqKWPUk0JP7yv18GhA2naDtNf_Gyx8/view?usp=sharing) を参照してください。パラメータ探索の設定、seed 別の測定値、追加実験の記録は [EXPERIMENTS.md](EXPERIMENTS.md) にまとめています。
+このリポジトリは、論文 [Event Prediction in Event-Centric Knowledge Graphs Using BERT](https://ieeexplore.ieee.org/document/10475659)（IEEE ICSC 2024）の参照実装と、論文の結果を再現するための実験プログラムを提供します。Kotlin/JVM で実装しており、生活行動の RDF グラフから欠損した行動ラベルと対象物ラベルを予測します。
+
+パラメータ探索の設定、seed 別の測定値、追加実験の記録は [EXPERIMENTS.md](EXPERIMENTS.md) にまとめています。
 
 ## KGRC4SI-RDF 5.0.0 での結果
 
@@ -91,3 +93,16 @@ CUDA_VISIBLE_DEVICES=3 EVENT_PREDICTION_DEVICE=gpu \
 
 - 複数 Walk をまとめて学習する `prepare-groups` と `train-groups` の実行例は [試作記録](EXPERIMENTS.md#複数-walk-をまとめて学習する試作) を参照してください。
 - Ettin のモデル取得と `ettin-score`、`ettin-select` の実行例は [再順位付けの記録](EXPERIMENTS.md#ettin-encoder-による候補の再順位付け) を参照してください。
+
+## 引用
+
+```bibtex
+@inproceedings{ugai2024eventprediction,
+  author    = {Ugai, Takanori and Egami, Shusaku and Fukuda, Ken},
+  title     = {Event Prediction in Event-Centric Knowledge Graphs Using {BERT}},
+  booktitle = {2024 IEEE 18th International Conference on Semantic Computing (ICSC)},
+  year      = {2024},
+  pages     = {306--310},
+  doi       = {10.1109/ICSC59802.2024.00055}
+}
+```

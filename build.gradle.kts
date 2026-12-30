@@ -16,7 +16,7 @@ dependencies {
     implementation("org.apache.jena:jena-arq:6.2.0")
     implementation("ai.djl:api:0.41.0")
     implementation("ai.djl.huggingface:tokenizers:0.41.0")
-    implementation("com.microsoft.onnxruntime:onnxruntime:1.23.2")
+    implementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
     runtimeOnly("ai.djl.pytorch:pytorch-engine:0.41.0")
     testImplementation("junit:junit:4.13.2")
 }

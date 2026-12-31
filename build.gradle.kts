@@ -13,7 +13,7 @@ kotlin {
 }
 
 dependencies {
-    implementation("org.apache.jena:jena-arq:6.2.0")
+    implementation("org.apache.jena:jena-arq:6.4.0")
     implementation("ai.djl:api:0.41.0")
     implementation("ai.djl.huggingface:tokenizers:0.41.0")
     implementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
